@@ -9,22 +9,34 @@
 
 ## 快速安装
 
-### 本地仓库安装（推荐先构建 `sb-panel`）
+### VPS 一键安装（推荐）
 
 ```bash
-bash build.sh
-sudo bash install.sh -l -P dist/sb-panel-linux-$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
+# wget 版
+bash <(wget -qO- https://raw.githubusercontent.com/TikTok365/sbui/main/install.sh)
+
+# curl 版
+bash <(curl -fsSL https://raw.githubusercontent.com/TikTok365/sbui/main/install.sh)
 ```
 
-### 远程安装参数
+> 说明：首次推送到 GitHub 后，请打一个版本标签（例如 `git tag v1.0.0 && git push origin v1.0.0`），GitHub Actions 会自动编译 `sb-panel-linux-amd64`、`sb-panel-linux-arm64` 和 `code.tar.gz` 并发布到 Release，VPS 即可零编译一键拉取安装。
+
+### 自定义安装参数
 
 ```bash
-sudo bash install.sh \
-  --panel-bind 127.0.0.1 \
+bash <(curl -fsSL https://raw.githubusercontent.com/TikTok365/sbui/main/install.sh) \
+  --panel-bind 0.0.0.0 \
   --panel-port 18443 \
   --panel-path /my-secret/ \
   --panel-user admin \
   --panel-pass 'StrongPassword'
+```
+
+### 本地仓库安装（先构建 `sb-panel`）
+
+```bash
+bash build.sh
+sudo bash install.sh -l -P dist/sb-panel-linux-$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
 ```
 
 支持平台：Debian / Ubuntu / CentOS / RHEL / SUSE / Alpine（systemd / OpenRC，amd64 / arm64）。

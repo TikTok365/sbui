@@ -9,7 +9,7 @@ is_brand="SBUI"
 is_core="sing-box"
 is_core_name="sing-box"
 is_core_repo="${SINGBOX_REPO:-SagerNet/sing-box}"
-is_sh_repo="${SBUI_REPO:-SBUI/sbui}"
+is_sh_repo="${SBUI_REPO:-TikTok365/sbui}"
 is_core_dir="/etc/${is_core}"
 is_core_bin="${is_core_dir}/bin/${is_core}"
 is_conf_dir="${is_core_dir}/conf"
@@ -165,9 +165,14 @@ if [[ -n $local_install ]]; then
     cp -rf "${PWD}/sb.sh" "${PWD}/install.sh" "${PWD}/src" "$is_sh_dir/"
 else
     msg warn "下载 ${is_brand} 脚本..."
-    _wget -t 3 -qO "${tmpdir}/sh.tar.gz" "https://github.com/${is_sh_repo}/releases/latest/download/code.tar.gz" \
-        || err "下载 ${is_brand} 脚本失败."
-    tar zxf "${tmpdir}/sh.tar.gz" -C "$is_sh_dir"
+    if ! _wget -t 3 -qO "${tmpdir}/sh.tar.gz" "https://github.com/${is_sh_repo}/releases/latest/download/code.tar.gz"; then
+        msg warn "未检测到 Release 脚本包，改为从 main 分支拉取源码..."
+        _wget -t 3 -qO "${tmpdir}/sh.tar.gz" "https://codeload.github.com/${is_sh_repo}/tar.gz/refs/heads/main" \
+            || err "下载 ${is_brand} 脚本失败."
+        tar zxf "${tmpdir}/sh.tar.gz" --strip-components 1 -C "$is_sh_dir"
+    else
+        tar zxf "${tmpdir}/sh.tar.gz" -C "$is_sh_dir"
+    fi
 fi
 chmod +x "${is_sh_dir}/sb.sh"
 ln -sf "${is_sh_dir}/sb.sh" "$is_sh_bin"

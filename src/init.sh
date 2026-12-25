@@ -54,7 +54,7 @@ msg_ul() {
 is_core=sing-box
 is_core_name=sing-box
 is_core_repo="${SINGBOX_REPO:-SagerNet/sing-box}"
-is_sh_repo="${SBUI_REPO:-SBUI/sbui}"
+is_sh_repo="${SBUI_REPO:-TikTok365/sbui}"
 is_caddy_repo="${CADDY_REPO:-caddyserver/caddy}"
 
 # Directories and files
