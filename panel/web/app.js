@@ -87,7 +87,7 @@
     state.protocols = data.protocols || [];
     const sel = $("node-protocol");
     sel.innerHTML = state.protocols
-      .map((p) => `<option value="${p.id}">${p.label} (${p.group})</option>`)
+      .map((p) => `<option value="${escapeAttr(p.id)}">${escapeHtml(p.label)}</option>`)
       .join("");
   }
 
@@ -164,14 +164,16 @@
 
   function transportLabel(n) {
     if (n.protocol === "vless-reality") return "reality";
-    if (n.protocol === "hysteria2" || n.protocol === "tuic") return "quic";
+    if (n.protocol === "vless-http2-reality") return "h2+reality";
+    if (n.protocol === "hysteria2" || n.protocol === "tuic" || n.protocol === "vmess-quic") return "quic";
+    if (n.protocol === "socks") return "socks";
     if (n.network === "http") return "h2";
     return n.network || "tcp";
   }
 
   function protoBadgeClass(proto) {
-    if (proto === "hysteria2" || proto === "tuic") return "proto-badge proto-quic";
-    if (proto === "shadowsocks") return "proto-badge proto-ss";
+    if (proto === "hysteria2" || proto === "tuic" || proto === "vmess-quic") return "proto-badge proto-quic";
+    if (proto === "shadowsocks" || proto === "socks") return "proto-badge proto-ss";
     if (proto.endsWith("-tls")) return "proto-badge proto-stream";
     return "proto-badge";
   }
@@ -315,36 +317,70 @@
     }
   }
 
-  function renderProtocolFields(proto) {
+  const STREAM_PROTO_CONFIG = {
+    "vmess-ws":               { base: "vmess",  networks: ["ws"],          showHostPath: true,  defaultTLS: false },
+    "vmess-tcp":              { base: "vmess",  networks: ["tcp"],         showHostPath: false, defaultTLS: false },
+    "vmess-http":             { base: "vmess",  networks: ["http"],        showHostPath: true,  defaultTLS: false },
+    "vmess-quic":             { base: "vmess",  networks: ["quic"],        showHostPath: false, defaultTLS: false },
+    "vmess-h2-tls":           { base: "vmess",  networks: ["http"],        showHostPath: true,  defaultTLS: true  },
+    "vmess-ws-tls":           { base: "vmess",  networks: ["ws"],          showHostPath: true,  defaultTLS: true  },
+    "vless-h2-tls":           { base: "vless",  networks: ["http"],        showHostPath: true,  defaultTLS: true  },
+    "vless-ws-tls":           { base: "vless",  networks: ["ws"],          showHostPath: true,  defaultTLS: true  },
+    "trojan-h2-tls":          { base: "trojan", networks: ["http"],        showHostPath: true,  defaultTLS: true  },
+    "trojan-ws-tls":          { base: "trojan", networks: ["ws"],          showHostPath: true,  defaultTLS: true  },
+    "vmess-httpupgrade-tls":  { base: "vmess",  networks: ["httpupgrade"], showHostPath: true,  defaultTLS: true  },
+    "vless-httpupgrade-tls":  { base: "vless",  networks: ["httpupgrade"], showHostPath: true,  defaultTLS: true  },
+    "trojan-httpupgrade-tls": { base: "trojan", networks: ["httpupgrade"], showHostPath: true,  defaultTLS: true  },
+  };
+
+  function renderProtocolFields(proto, isSwitch = false) {
     document.querySelectorAll(".proto-section").forEach((el) => el.classList.add("hidden"));
     const title = $("proto-section-title");
-    if (proto === "vless-reality") {
-      title.textContent = "VLESS-REALITY 专属参数";
+    if (proto === "vless-reality" || proto === "vless-http2-reality") {
+      title.textContent = proto === "vless-http2-reality" ? "VLESS-HTTP2-REALITY 专属参数" : "VLESS-REALITY 专属参数";
       $("section-reality").classList.remove("hidden");
+      if (isSwitch || !$("node-id").value) {
+        $("f-reality-flow").value = proto === "vless-http2-reality" ? "" : "xtls-rprx-vision";
+      }
     } else if (proto === "hysteria2") {
       title.textContent = "Hysteria2 专属参数";
       $("section-hysteria2").classList.remove("hidden");
     } else if (proto === "tuic") {
-      title.textContent = "TUIC v5 专属参数";
+      title.textContent = "TUIC 专属参数";
       $("section-tuic").classList.remove("hidden");
-    } else if (proto === "anytls") {
-      title.textContent = "AnyTLS 专属参数";
-      $("section-anytls").classList.remove("hidden");
+    } else if (proto === "trojan") {
+      title.textContent = "Trojan 专属参数";
+      $("section-trojan").classList.remove("hidden");
     } else if (proto === "shadowsocks") {
       title.textContent = "Shadowsocks 专属参数";
       $("section-shadowsocks").classList.remove("hidden");
+    } else if (proto === "socks") {
+      title.textContent = "Socks 专属参数";
+      $("section-socks").classList.remove("hidden");
     } else {
-      title.textContent = "VMess / VLESS / Trojan 传输与 TLS 参数";
+      const cfg = STREAM_PROTO_CONFIG[proto] || { base: "vmess", networks: ["ws"], showHostPath: true, defaultTLS: false };
+      title.textContent = "传输与 TLS 参数";
       $("section-stream").classList.remove("hidden");
-      const isTrojan = proto.startsWith("trojan-");
-      const isVMess = proto.startsWith("vmess-");
+
+      const isTrojan = cfg.base === "trojan";
+      const isVMess = cfg.base === "vmess";
       $("f-stream-uuid-wrap").classList.toggle("hidden", isTrojan);
       $("f-stream-pass-wrap").classList.toggle("hidden", !isTrojan);
       $("f-stream-aid-wrap").classList.toggle("hidden", !isVMess);
-      if (!$("node-id").value) {
-        if (proto.includes("httpupgrade")) $("f-stream-network").value = "httpupgrade";
-        else if (proto.includes("-h2-")) $("f-stream-network").value = "http";
-        else $("f-stream-network").value = "ws";
+
+      const netSel = $("f-stream-network");
+      const prevNet = netSel.value;
+      netSel.innerHTML = cfg.networks.map((n) => `<option value="${n}">${n}</option>`).join("");
+      if (!isSwitch && cfg.networks.includes(prevNet)) {
+        netSel.value = prevNet;
+      } else {
+        netSel.value = cfg.networks[0];
+      }
+
+      $("f-stream-host-wrap").classList.toggle("hidden", !cfg.showHostPath);
+      $("f-stream-path-wrap").classList.toggle("hidden", !cfg.showHostPath);
+      if (isSwitch || !$("node-id").value) {
+        $("f-stream-tls").checked = cfg.defaultTLS;
       }
     }
   }
@@ -352,7 +388,7 @@
   function openNodeModal(node = null) {
     $("modal-title").textContent = node ? "编辑节点" : "添加节点";
     $("node-id").value = node?.id || "";
-    const proto = node?.protocol || (state.protocols[0]?.id || "vless-reality");
+    const proto = node?.protocol || (state.protocols[0]?.id || "tuic");
     $("node-protocol").value = proto;
     $("node-tag").value = node?.tag || "";
     $("node-listen").value = node?.listen || "";
@@ -365,7 +401,7 @@
 
     // Reset all protocol-specific inputs first
     $("f-reality-uuid").value = "";
-    $("f-reality-flow").value = "xtls-rprx-vision";
+    $("f-reality-flow").value = proto === "vless-http2-reality" ? "" : "xtls-rprx-vision";
     $("f-reality-sni").value = "";
     $("f-reality-hs-server").value = "";
     $("f-reality-hs-port").value = "";
@@ -386,24 +422,28 @@
     $("f-tuic-alpn").value = "h3";
     $("f-tuic-sni").value = "";
 
-    $("f-anytls-pass").value = "";
-    $("f-anytls-sni").value = "";
+    $("f-trojan-pass").value = "";
+    $("f-trojan-sni").value = "";
 
     $("f-ss-method").value = "2022-blake3-aes-256-gcm";
     $("f-ss-pass").value = "";
 
+    $("f-socks-user").value = "";
+    $("f-socks-pass").value = "";
+
+    const streamCfg = STREAM_PROTO_CONFIG[proto];
     $("f-stream-uuid").value = "";
     $("f-stream-pass").value = "";
     $("f-stream-aid").value = "0";
-    $("f-stream-network").value = "ws";
+    $("f-stream-network").value = streamCfg ? streamCfg.networks[0] : "ws";
     $("f-stream-host").value = "";
     $("f-stream-path").value = "";
-    $("f-stream-tls").checked = true;
+    $("f-stream-tls").checked = streamCfg ? streamCfg.defaultTLS : false;
     $("f-stream-sni").value = "";
 
     // Backfill when editing
     if (node) {
-      if (proto === "vless-reality") {
+      if (proto === "vless-reality" || proto === "vless-http2-reality") {
         $("f-reality-uuid").value = node.uuid || "";
         $("f-reality-flow").value = node.flow || "";
         $("f-reality-sni").value = node.sni || "";
@@ -425,25 +465,30 @@
         $("f-tuic-cc").value = node.congestion_control || "bbr";
         $("f-tuic-alpn").value = Array.isArray(node.alpn) && node.alpn.length ? node.alpn.join(",") : "h3";
         $("f-tuic-sni").value = node.sni || "";
-      } else if (proto === "anytls") {
-        $("f-anytls-pass").value = node.password || "";
-        $("f-anytls-sni").value = node.sni || "";
+      } else if (proto === "trojan") {
+        $("f-trojan-pass").value = node.password || "";
+        $("f-trojan-sni").value = node.sni || "";
       } else if (proto === "shadowsocks") {
         $("f-ss-method").value = node.method || "2022-blake3-aes-256-gcm";
         $("f-ss-pass").value = node.password || "";
+      } else if (proto === "socks") {
+        $("f-socks-user").value = node.username || "";
+        $("f-socks-pass").value = node.password || "";
       } else {
         $("f-stream-uuid").value = node.uuid || "";
         $("f-stream-pass").value = node.password || "";
         $("f-stream-aid").value = node.alter_id || 0;
-        $("f-stream-network").value = node.network || "ws";
         $("f-stream-host").value = node.host || "";
         $("f-stream-path").value = node.path || "";
-        $("f-stream-tls").checked = typeof node.tls_enabled === "boolean" ? node.tls_enabled : node.tls !== false;
+        $("f-stream-tls").checked = typeof node.tls_enabled === "boolean" ? node.tls_enabled : Boolean(node.tls);
         $("f-stream-sni").value = node.sni || "";
       }
     }
 
-    renderProtocolFields(proto);
+    renderProtocolFields(proto, false);
+    if (node && streamCfg && node.network && streamCfg.networks.includes(node.network)) {
+      $("f-stream-network").value = node.network;
+    }
     $("node-modal").classList.remove("hidden");
   }
 
@@ -534,7 +579,7 @@
   $("btn-refresh-nodes").addEventListener("click", loadNodes);
   $("modal-close").addEventListener("click", () => $("node-modal").classList.add("hidden"));
   $("modal-cancel").addEventListener("click", () => $("node-modal").classList.add("hidden"));
-  $("node-protocol").addEventListener("change", (e) => renderProtocolFields(e.target.value));
+  $("node-protocol").addEventListener("change", (e) => renderProtocolFields(e.target.value, true));
 
   // Utility generator buttons inside node modal
   $("btn-gen-port").addEventListener("click", async () => {
@@ -703,7 +748,7 @@
         .map((s) => s.trim())
         .filter(Boolean);
 
-    if (proto === "vless-reality") {
+    if (proto === "vless-reality" || proto === "vless-http2-reality") {
       payload.uuid = $("f-reality-uuid").value.trim();
       payload.flow = $("f-reality-flow").value;
       payload.sni = $("f-reality-sni").value.trim();
@@ -730,19 +775,25 @@
       const alpn = parseALPN($("f-tuic-alpn").value);
       if (alpn.length) payload.alpn = alpn;
       payload.sni = $("f-tuic-sni").value.trim();
-    } else if (proto === "anytls") {
-      payload.password = $("f-anytls-pass").value.trim();
-      payload.sni = $("f-anytls-sni").value.trim();
+    } else if (proto === "trojan") {
+      payload.password = $("f-trojan-pass").value.trim();
+      payload.sni = $("f-trojan-sni").value.trim();
     } else if (proto === "shadowsocks") {
       payload.method = $("f-ss-method").value;
       payload.password = $("f-ss-pass").value.trim();
+    } else if (proto === "socks") {
+      payload.username = $("f-socks-user").value.trim();
+      payload.password = $("f-socks-pass").value.trim();
     } else {
+      const cfg = STREAM_PROTO_CONFIG[proto];
       payload.uuid = $("f-stream-uuid").value.trim();
       payload.password = $("f-stream-pass").value.trim();
       payload.alter_id = parseInt($("f-stream-aid").value || "0", 10);
       payload.network = $("f-stream-network").value;
-      payload.host = $("f-stream-host").value.trim();
-      payload.path = $("f-stream-path").value.trim();
+      if (!cfg || cfg.showHostPath) {
+        payload.host = $("f-stream-host").value.trim();
+        payload.path = $("f-stream-path").value.trim();
+      }
       payload.tls_enabled = $("f-stream-tls").checked;
       payload.sni = $("f-stream-sni").value.trim();
     }

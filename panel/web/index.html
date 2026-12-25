@@ -174,7 +174,7 @@
             <select id="node-protocol" required></select>
           </label>
           <label>监听 IP (listen)
-            <input type="text" id="node-listen" placeholder="留空默认 :: (反代节点 127.0.0.1)">
+            <input type="text" id="node-listen" placeholder="留空默认 0.0.0.0 (IPv4)">
           </label>
           <label>端口
             <div class="input-with-btn">
@@ -312,16 +312,29 @@
           </label>
         </div>
 
-        <!-- AnyTLS -->
-        <div id="section-anytls" class="proto-section form-grid hidden">
+        <!-- Trojan (Direct TLS) -->
+        <div id="section-trojan" class="proto-section form-grid hidden">
           <label class="span-2">密码
             <div class="input-with-btn">
-              <input type="text" id="f-anytls-pass" placeholder="留空自动生成">
-              <button type="button" class="btn btn-ghost btn-sm" data-gen="password" data-target="f-anytls-pass">随机</button>
+              <input type="text" id="f-trojan-pass" placeholder="留空自动生成">
+              <button type="button" class="btn btn-ghost btn-sm" data-gen="password" data-target="f-trojan-pass">随机</button>
             </div>
           </label>
           <label class="span-2">SNI
-            <input type="text" id="f-anytls-sni" placeholder="www.bing.com">
+            <input type="text" id="f-trojan-sni" placeholder="www.bing.com">
+          </label>
+        </div>
+
+        <!-- Socks -->
+        <div id="section-socks" class="proto-section form-grid hidden">
+          <label>用户名 (可选)
+            <input type="text" id="f-socks-user" placeholder="留空允许匿名">
+          </label>
+          <label>密码 (可选)
+            <div class="input-with-btn">
+              <input type="text" id="f-socks-pass" placeholder="留空允许匿名">
+              <button type="button" class="btn btn-ghost btn-sm" data-gen="password" data-target="f-socks-pass">随机</button>
+            </div>
           </label>
         </div>
 
@@ -362,18 +375,19 @@
           <label id="f-stream-aid-wrap" class="hidden">AlterID (VMess)
             <input type="number" id="f-stream-aid" min="0" value="0">
           </label>
-          <label>传输协议
+          <label id="f-stream-network-wrap">传输协议
             <select id="f-stream-network">
-              <option value="ws">ws (WebSocket)</option>
-              <option value="http">http (H2)</option>
+              <option value="ws">ws</option>
+              <option value="http">http</option>
               <option value="httpupgrade">httpupgrade</option>
               <option value="tcp">tcp</option>
+              <option value="quic">quic</option>
             </select>
           </label>
-          <label>Host
+          <label id="f-stream-host-wrap">Host
             <input type="text" id="f-stream-host" placeholder="example.com">
           </label>
-          <label>Path
+          <label id="f-stream-path-wrap">Path
             <input type="text" id="f-stream-path" placeholder="/ws">
           </label>
           <label class="switch-field">

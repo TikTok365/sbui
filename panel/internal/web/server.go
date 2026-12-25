@@ -282,7 +282,7 @@ func (s *Server) saveNodeWithExtras(req *nodeSaveRequest, id string, defaultEnab
 	}
 
 	// Persist client-side fingerprint metadata without polluting sing-box JSON.
-	if spec.Fingerprint != "" || saved.Protocol == protocol.ProtoVLESSReality {
+	if spec.Fingerprint != "" || saved.Protocol == protocol.ProtoVLESSReality || saved.Protocol == protocol.ProtoVLESSHTTP2Reality {
 		fp := spec.Fingerprint
 		if fp == "" {
 			fp = saved.Fingerprint

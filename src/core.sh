@@ -255,7 +255,7 @@ list_nodes() {
         name=$(basename "$f")
         type=$(jq -r '.inbounds[0].type // "unknown"' "$f")
         port=$(jq -r '.inbounds[0].listen_port // "-"' "$f")
-        listen=$(jq -r '.inbounds[0].listen // "::"' "$f")
+        listen=$(jq -r '.inbounds[0].listen // "0.0.0.0"' "$f")
         printf "%-32s %-18s %-8s %s\n" "$name" "$type" "$port" "$listen"
     done
     if ((found == 0)); then
@@ -398,7 +398,7 @@ add_node() {
     {
       "type": "vless",
       "tag": "${tag}",
-      "listen": "::",
+      "listen": "0.0.0.0",
       "listen_port": ${port},
       "users": [
         {
@@ -446,7 +446,7 @@ EOF
     {
       "type": "hysteria2",
       "tag": "${tag}",
-      "listen": "::",
+      "listen": "0.0.0.0",
       "listen_port": ${port},
       "users": [
         {
@@ -484,7 +484,7 @@ EOF
     {
       "type": "tuic",
       "tag": "${tag}",
-      "listen": "::",
+      "listen": "0.0.0.0",
       "listen_port": ${port},
       "users": [
         {
@@ -522,7 +522,7 @@ EOF
     {
       "type": "anytls",
       "tag": "${tag}",
-      "listen": "::",
+      "listen": "0.0.0.0",
       "listen_port": ${port},
       "users": [
         {
@@ -556,7 +556,7 @@ EOF
     {
       "type": "shadowsocks",
       "tag": "${tag}",
-      "listen": "::",
+      "listen": "0.0.0.0",
       "listen_port": ${port},
       "method": "${method}",
       "password": "${pass}"

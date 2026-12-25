@@ -1,7 +1,9 @@
 package sysinfo
 
 import (
+	"context"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -147,8 +149,25 @@ func readLinuxLoad() string {
 	return ""
 }
 
-func fetchPublicIP() string {
-	client := &http.Client{Timeout: 3 * time.Second}
+func isIPv4(s string) bool {
+	if s == "" || strings.Contains(s, ":") {
+		return false
+	}
+	ip := net.ParseIP(s)
+	return ip != nil && ip.To4() != nil
+}
+
+func newDialClient(network string, timeout time.Duration) *http.Client {
+	dialer := &net.Dialer{Timeout: timeout}
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+			return dialer.DialContext(ctx, network, addr)
+		},
+	}
+	return &http.Client{Timeout: timeout, Transport: transport}
+}
+
+func fetchTraceIP(client *http.Client) string {
 	resp, err := client.Get("https://one.one.one.one/cdn-cgi/trace")
 	if err != nil {
 		return ""
@@ -162,6 +181,36 @@ func fetchPublicIP() string {
 		if strings.HasPrefix(line, "ip=") {
 			return strings.TrimSpace(strings.TrimPrefix(line, "ip="))
 		}
+	}
+	return ""
+}
+
+func fetchPlainIP(client *http.Client, url string) string {
+	resp, err := client.Get(url)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 256))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(body))
+}
+
+func fetchPublicIP() string {
+	// Prefer IPv4 strictly via tcp4 dialer.
+	v4Client := newDialClient("tcp4", 3*time.Second)
+	if ip := fetchTraceIP(v4Client); isIPv4(ip) {
+		return ip
+	}
+	if ip := fetchPlainIP(v4Client, "https://api.ipify.org"); isIPv4(ip) {
+		return ip
+	}
+	// Fallback to dual-stack / IPv6 only when no IPv4 is reachable.
+	fallbackClient := &http.Client{Timeout: 3 * time.Second}
+	if ip := fetchTraceIP(fallbackClient); ip != "" {
+		return ip
 	}
 	return ""
 }

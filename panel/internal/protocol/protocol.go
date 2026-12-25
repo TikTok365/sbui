@@ -14,21 +14,28 @@ import (
 	"golang.org/x/crypto/curve25519"
 )
 
-// Supported protocol identifiers.
+// Supported protocol identifiers (20 protocols in UI order).
 const (
-	ProtoVLESSReality        = "vless-reality"
-	ProtoHysteria2           = "hysteria2"
 	ProtoTUIC                = "tuic"
-	ProtoAnyTLS              = "anytls"
+	ProtoTrojan              = "trojan"
+	ProtoHysteria2           = "hysteria2"
+	ProtoVMessWS             = "vmess-ws"
+	ProtoVMessTCP            = "vmess-tcp"
+	ProtoVMessHTTP           = "vmess-http"
+	ProtoVMessQUIC           = "vmess-quic"
 	ProtoShadowsocks         = "shadowsocks"
+	ProtoVMessH2TLS          = "vmess-h2-tls"
 	ProtoVMessWSTLS          = "vmess-ws-tls"
+	ProtoVLESSH2TLS          = "vless-h2-tls"
 	ProtoVLESSWSTLS          = "vless-ws-tls"
+	ProtoTrojanH2TLS         = "trojan-h2-tls"
 	ProtoTrojanWSTLS         = "trojan-ws-tls"
 	ProtoVMessHTTPUpgradeTLS = "vmess-httpupgrade-tls"
 	ProtoVLESSHTTPUpgradeTLS = "vless-httpupgrade-tls"
-	ProtoVMessH2TLS          = "vmess-h2-tls"
-	ProtoVLESSH2TLS          = "vless-h2-tls"
-	ProtoTrojanH2TLS         = "trojan-h2-tls"
+	ProtoTrojanHTTPUpgradeTLS = "trojan-httpupgrade-tls"
+	ProtoVLESSReality        = "vless-reality"
+	ProtoVLESSHTTP2Reality   = "vless-http2-reality"
+	ProtoSocks               = "socks"
 )
 
 // Spec defines a single node configuration (one node = one /etc/sing-box/conf/*.json file).
@@ -39,6 +46,7 @@ type Spec struct {
 	Listen            string   `json:"listen"`
 	Port              int      `json:"port"`
 	Sniff             *bool    `json:"sniff,omitempty"`
+	Username          string   `json:"username,omitempty"`
 	UUID              string   `json:"uuid,omitempty"`
 	Password          string   `json:"password,omitempty"`
 	Method            string   `json:"method,omitempty"`
@@ -49,7 +57,7 @@ type Spec struct {
 	Fingerprint       string   `json:"fingerprint,omitempty"`
 	Host              string   `json:"host,omitempty"`
 	Path              string   `json:"path,omitempty"`
-	Network           string   `json:"network,omitempty"` // tcp, ws, httpupgrade, http
+	Network           string   `json:"network,omitempty"` // tcp, ws, httpupgrade, http, quic
 	AlterID           int      `json:"alter_id,omitempty"`
 	UpMbps            int      `json:"up_mbps,omitempty"`
 	DownMbps          int      `json:"down_mbps,omitempty"`
@@ -76,22 +84,29 @@ type Spec struct {
 
 func boolPtr(v bool) *bool { return &v }
 
-// ListSupported returns metadata for all supported protocols.
+// ListSupported returns metadata for the exact 20 supported protocols in order.
 func ListSupported() []map[string]string {
 	return []map[string]string{
-		{"id": ProtoVLESSReality, "label": "VLESS-REALITY", "group": "Direct TLS"},
-		{"id": ProtoHysteria2, "label": "Hysteria2", "group": "QUIC / UDP"},
-		{"id": ProtoTUIC, "label": "TUIC v5", "group": "QUIC / UDP"},
-		{"id": ProtoAnyTLS, "label": "AnyTLS", "group": "Direct TLS"},
-		{"id": ProtoShadowsocks, "label": "Shadowsocks 2022", "group": "TCP / UDP"},
-		{"id": ProtoVLESSWSTLS, "label": "VLESS-WS-TLS", "group": "CDN / Proxy"},
-		{"id": ProtoVMessWSTLS, "label": "VMess-WS-TLS", "group": "CDN / Proxy"},
-		{"id": ProtoTrojanWSTLS, "label": "Trojan-WS-TLS", "group": "CDN / Proxy"},
-		{"id": ProtoVLESSHTTPUpgradeTLS, "label": "VLESS-HTTPUpgrade-TLS", "group": "CDN / Proxy"},
-		{"id": ProtoVMessHTTPUpgradeTLS, "label": "VMess-HTTPUpgrade-TLS", "group": "CDN / Proxy"},
-		{"id": ProtoVLESSH2TLS, "label": "VLESS-H2-TLS", "group": "CDN / Proxy"},
-		{"id": ProtoVMessH2TLS, "label": "VMess-H2-TLS", "group": "CDN / Proxy"},
-		{"id": ProtoTrojanH2TLS, "label": "Trojan-H2-TLS", "group": "CDN / Proxy"},
+		{"id": ProtoTUIC, "label": "TUIC"},
+		{"id": ProtoTrojan, "label": "Trojan"},
+		{"id": ProtoHysteria2, "label": "Hysteria2"},
+		{"id": ProtoVMessWS, "label": "VMess-WS"},
+		{"id": ProtoVMessTCP, "label": "VMess-TCP"},
+		{"id": ProtoVMessHTTP, "label": "VMess-HTTP"},
+		{"id": ProtoVMessQUIC, "label": "VMess-QUIC"},
+		{"id": ProtoShadowsocks, "label": "Shadowsocks"},
+		{"id": ProtoVMessH2TLS, "label": "VMess-H2-TLS"},
+		{"id": ProtoVMessWSTLS, "label": "VMess-WS-TLS"},
+		{"id": ProtoVLESSH2TLS, "label": "VLESS-H2-TLS"},
+		{"id": ProtoVLESSWSTLS, "label": "VLESS-WS-TLS"},
+		{"id": ProtoTrojanH2TLS, "label": "Trojan-H2-TLS"},
+		{"id": ProtoTrojanWSTLS, "label": "Trojan-WS-TLS"},
+		{"id": ProtoVMessHTTPUpgradeTLS, "label": "VMess-HTTPUpgrade-TLS"},
+		{"id": ProtoVLESSHTTPUpgradeTLS, "label": "VLESS-HTTPUpgrade-TLS"},
+		{"id": ProtoTrojanHTTPUpgradeTLS, "label": "Trojan-HTTPUpgrade-TLS"},
+		{"id": ProtoVLESSReality, "label": "VLESS-REALITY"},
+		{"id": ProtoVLESSHTTP2Reality, "label": "VLESS-HTTP2-REALITY"},
+		{"id": ProtoSocks, "label": "Socks"},
 	}
 }
 
@@ -107,25 +122,29 @@ func FillDefaults(s *Spec, defaultCert, defaultKey string) error {
 		return fmt.Errorf("invalid port: %d", s.Port)
 	}
 	if s.Listen == "" {
-		if strings.HasSuffix(s.Protocol, "-tls") {
-			s.Listen = "127.0.0.1"
-		} else {
-			s.Listen = "::"
-		}
+		s.Listen = "0.0.0.0"
 	}
 	if s.Sniff == nil {
 		s.Sniff = boolPtr(true)
 	}
 
 	switch s.Protocol {
-	case ProtoVLESSReality:
+	case ProtoVLESSReality, ProtoVLESSHTTP2Reality:
 		if s.UUID == "" {
 			s.UUID = NewUUID()
 		}
-		if s.Flow == "" {
-			s.Flow = "xtls-rprx-vision"
-		} else if s.Flow == "none" {
-			s.Flow = ""
+		if s.Protocol == ProtoVLESSReality {
+			if s.Flow == "" {
+				s.Flow = "xtls-rprx-vision"
+			} else if s.Flow == "none" {
+				s.Flow = ""
+			}
+			s.Network = "tcp"
+		} else {
+			if s.Flow == "none" {
+				s.Flow = ""
+			}
+			s.Network = "http"
 		}
 		if s.SNI == "" {
 			s.SNI = "www.cloudflare.com"
@@ -154,11 +173,9 @@ func FillDefaults(s *Spec, defaultCert, defaultKey string) error {
 		if s.ShortID == "" {
 			s.ShortID = RandomHex(8)
 		}
-		if s.Network == "" {
-			s.Network = "tcp"
-		}
 		s.TLS = true
 		s.TLSEnabled = boolPtr(true)
+
 	case ProtoHysteria2:
 		if s.Password == "" {
 			s.Password = NewUUID()
@@ -176,6 +193,7 @@ func FillDefaults(s *Spec, defaultCert, defaultKey string) error {
 		s.TLS = true
 		s.TLSEnabled = boolPtr(true)
 		s.Insecure = true
+
 	case ProtoTUIC:
 		if s.UUID == "" {
 			s.UUID = NewUUID()
@@ -202,7 +220,8 @@ func FillDefaults(s *Spec, defaultCert, defaultKey string) error {
 		s.TLS = true
 		s.TLSEnabled = boolPtr(true)
 		s.Insecure = true
-	case ProtoAnyTLS:
+
+	case ProtoTrojan:
 		if s.Password == "" {
 			s.Password = NewUUID()
 		}
@@ -215,12 +234,13 @@ func FillDefaults(s *Spec, defaultCert, defaultKey string) error {
 		if s.KeyPath == "" {
 			s.KeyPath = defaultKey
 		}
-		if s.Network == "" {
-			s.Network = "tcp"
+		s.Network = "tcp"
+		if s.TLSEnabled == nil {
+			s.TLSEnabled = boolPtr(true)
 		}
-		s.TLS = true
-		s.TLSEnabled = boolPtr(true)
+		s.TLS = *s.TLSEnabled
 		s.Insecure = true
+
 	case ProtoShadowsocks:
 		if s.Method == "" {
 			s.Method = "2022-blake3-aes-256-gcm"
@@ -231,8 +251,15 @@ func FillDefaults(s *Spec, defaultCert, defaultKey string) error {
 		s.Network = "tcp"
 		s.TLS = false
 		s.TLSEnabled = boolPtr(false)
-	case ProtoVMessWSTLS, ProtoVLESSWSTLS, ProtoTrojanWSTLS,
-		ProtoVMessHTTPUpgradeTLS, ProtoVLESSHTTPUpgradeTLS,
+
+	case ProtoSocks:
+		s.Network = "tcp"
+		s.TLS = false
+		s.TLSEnabled = boolPtr(false)
+
+	case ProtoVMessWS, ProtoVMessTCP, ProtoVMessHTTP, ProtoVMessQUIC,
+		ProtoVMessWSTLS, ProtoVLESSWSTLS, ProtoTrojanWSTLS,
+		ProtoVMessHTTPUpgradeTLS, ProtoVLESSHTTPUpgradeTLS, ProtoTrojanHTTPUpgradeTLS,
 		ProtoVMessH2TLS, ProtoVLESSH2TLS, ProtoTrojanH2TLS:
 		if strings.HasPrefix(s.Protocol, "trojan-") {
 			if s.Password == "" {
@@ -243,37 +270,44 @@ func FillDefaults(s *Spec, defaultCert, defaultKey string) error {
 				s.UUID = NewUUID()
 			}
 		}
-		if s.Network == "" {
-			switch {
-			case strings.Contains(s.Protocol, "httpupgrade"):
-				s.Network = "httpupgrade"
-			case strings.Contains(s.Protocol, "-h2-"):
-				s.Network = "http"
-			default:
-				s.Network = "ws"
-			}
+		// Enforce each protocol's fixed transport.
+		switch s.Protocol {
+		case ProtoVMessTCP:
+			s.Network = "tcp"
+		case ProtoVMessQUIC:
+			s.Network = "quic"
+		case ProtoVMessHTTP, ProtoVMessH2TLS, ProtoVLESSH2TLS, ProtoTrojanH2TLS:
+			s.Network = "http"
+		case ProtoVMessHTTPUpgradeTLS, ProtoVLESSHTTPUpgradeTLS, ProtoTrojanHTTPUpgradeTLS:
+			s.Network = "httpupgrade"
+		default:
+			s.Network = "ws"
 		}
-		if s.Network != "tcp" {
+		if s.Network == "ws" || s.Network == "http" || s.Network == "httpupgrade" {
 			if s.Path == "" {
 				s.Path = "/" + RandomHex(6)
 			} else if !strings.HasPrefix(s.Path, "/") {
 				s.Path = "/" + s.Path
 			}
+		} else {
+			s.Path = ""
+			s.Host = ""
 		}
-		if s.Host == "" && s.SNI != "" {
+		if s.Host == "" && s.SNI != "" && (s.Network == "ws" || s.Network == "http" || s.Network == "httpupgrade") {
 			s.Host = s.SNI
 		}
-		if s.SNI == "" && s.Host != "" {
+		if s.SNI == "" && s.Host != "" && (s.Network == "ws" || s.Network == "http" || s.Network == "httpupgrade") {
 			s.SNI = s.Host
 		}
 		if s.TLSEnabled == nil {
-			s.TLSEnabled = boolPtr(true)
+			s.TLSEnabled = boolPtr(strings.HasSuffix(s.Protocol, "-tls"))
 		}
 		s.TLS = *s.TLSEnabled
 		if s.TLS && s.CertPath == "" && defaultCert != "" && s.Listen != "127.0.0.1" {
 			s.CertPath = defaultCert
 			s.KeyPath = defaultKey
 		}
+
 	default:
 		return fmt.Errorf("unsupported protocol: %s", s.Protocol)
 	}
@@ -290,6 +324,48 @@ func FillDefaults(s *Spec, defaultCert, defaultKey string) error {
 	return nil
 }
 
+func buildInboundTransport(s *Spec) map[string]any {
+	switch s.Network {
+	case "", "tcp":
+		return nil
+	case "quic":
+		return map[string]any{"type": "quic"}
+	case "http":
+		t := map[string]any{"type": "http"}
+		if s.Host != "" {
+			t["host"] = []string{s.Host}
+		}
+		if s.Path != "" {
+			t["path"] = s.Path
+		}
+		return t
+	case "httpupgrade":
+		t := map[string]any{"type": "httpupgrade"}
+		if s.Host != "" {
+			t["host"] = s.Host
+		}
+		if s.Path != "" {
+			t["path"] = s.Path
+		}
+		return t
+	case "ws":
+		t := map[string]any{"type": "ws"}
+		if s.Path != "" {
+			t["path"] = s.Path
+		}
+		if s.Host != "" {
+			t["headers"] = map[string]string{"Host": s.Host}
+		}
+		return t
+	default:
+		t := map[string]any{"type": s.Network}
+		if s.Path != "" {
+			t["path"] = s.Path
+		}
+		return t
+	}
+}
+
 // BuildInboundJSON generates a sing-box conf JSON document for the given Spec.
 func BuildInboundJSON(s *Spec) ([]byte, error) {
 	inbound := map[string]any{
@@ -299,7 +375,7 @@ func BuildInboundJSON(s *Spec) ([]byte, error) {
 	}
 
 	switch s.Protocol {
-	case ProtoVLESSReality:
+	case ProtoVLESSReality, ProtoVLESSHTTP2Reality:
 		inbound["type"] = "vless"
 		u := map[string]any{"uuid": s.UUID}
 		if s.Flow != "" && s.Flow != "none" {
@@ -327,6 +403,17 @@ func BuildInboundJSON(s *Spec) ([]byte, error) {
 				"short_id":    []string{s.ShortID},
 			},
 		}
+		if s.Protocol == ProtoVLESSHTTP2Reality {
+			t := map[string]any{"type": "http"}
+			if s.Host != "" {
+				t["host"] = []string{s.Host}
+			}
+			if s.Path != "" {
+				t["path"] = s.Path
+			}
+			inbound["transport"] = t
+		}
+
 	case ProtoHysteria2:
 		inbound["type"] = "hysteria2"
 		inbound["users"] = []map[string]any{
@@ -348,6 +435,7 @@ func BuildInboundJSON(s *Spec) ([]byte, error) {
 			tlsCfg["alpn"] = s.ALPN
 		}
 		inbound["tls"] = tlsCfg
+
 	case ProtoTUIC:
 		inbound["type"] = "tuic"
 		inbound["users"] = []map[string]any{
@@ -369,23 +457,39 @@ func BuildInboundJSON(s *Spec) ([]byte, error) {
 			"certificate_path": s.CertPath,
 			"key_path":         s.KeyPath,
 		}
-	case ProtoAnyTLS:
-		inbound["type"] = "anytls"
+
+	case ProtoTrojan:
+		inbound["type"] = "trojan"
 		inbound["users"] = []map[string]any{
 			{"password": s.Password},
 		}
-		inbound["tls"] = map[string]any{
-			"enabled":          true,
-			"server_name":      s.SNI,
-			"certificate_path": s.CertPath,
-			"key_path":         s.KeyPath,
+		if s.TLSEnabled != nil && !*s.TLSEnabled {
+			inbound["tls"] = map[string]any{"enabled": false}
+		} else {
+			inbound["tls"] = map[string]any{
+				"enabled":          true,
+				"server_name":      s.SNI,
+				"certificate_path": s.CertPath,
+				"key_path":         s.KeyPath,
+			}
 		}
+
 	case ProtoShadowsocks:
 		inbound["type"] = "shadowsocks"
 		inbound["method"] = s.Method
 		inbound["password"] = s.Password
-	case ProtoVMessWSTLS, ProtoVLESSWSTLS, ProtoTrojanWSTLS,
-		ProtoVMessHTTPUpgradeTLS, ProtoVLESSHTTPUpgradeTLS,
+
+	case ProtoSocks:
+		inbound["type"] = "socks"
+		if s.Username != "" || s.Password != "" {
+			inbound["users"] = []map[string]any{
+				{"username": s.Username, "password": s.Password},
+			}
+		}
+
+	case ProtoVMessWS, ProtoVMessTCP, ProtoVMessHTTP, ProtoVMessQUIC,
+		ProtoVMessWSTLS, ProtoVLESSWSTLS, ProtoTrojanWSTLS,
+		ProtoVMessHTTPUpgradeTLS, ProtoVLESSHTTPUpgradeTLS, ProtoTrojanHTTPUpgradeTLS,
 		ProtoVMessH2TLS, ProtoVLESSH2TLS, ProtoTrojanH2TLS:
 		baseType := strings.SplitN(s.Protocol, "-", 2)[0]
 		inbound["type"] = baseType
@@ -396,15 +500,8 @@ func BuildInboundJSON(s *Spec) ([]byte, error) {
 		} else {
 			inbound["users"] = []map[string]any{{"uuid": s.UUID}}
 		}
-		if s.Network != "" && s.Network != "tcp" {
-			transport := map[string]any{
-				"type": s.Network,
-				"path": s.Path,
-			}
-			if s.Host != "" && (s.Network == "ws" || s.Network == "httpupgrade") {
-				transport["headers"] = map[string]string{"Host": s.Host}
-			}
-			inbound["transport"] = transport
+		if tr := buildInboundTransport(s); tr != nil {
+			inbound["transport"] = tr
 		}
 		if s.TLSEnabled != nil && *s.TLSEnabled && s.CertPath != "" && s.KeyPath != "" {
 			inbound["tls"] = map[string]any{
@@ -418,12 +515,13 @@ func BuildInboundJSON(s *Spec) ([]byte, error) {
 				"enabled": false,
 			}
 		}
+
 	default:
 		return nil, fmt.Errorf("unsupported protocol: %s", s.Protocol)
 	}
 
 	doc := map[string]any{"inbounds": []any{inbound}}
-	// Use modern route rule action (sing-box 1.11+ / required on 1.13+) instead of legacy inbound "sniff" field.
+	// Use modern route rule action (sing-box 1.11+ / required on 1.13+/1.14+) instead of legacy inbound "sniff" field.
 	if s.Sniff != nil && *s.Sniff {
 		doc["route"] = map[string]any{
 			"rules": []any{
@@ -493,10 +591,25 @@ func ParseInboundJSON(id string, data []byte) (*Spec, error) {
 			s.TLSEnabled = &tv
 		}
 	}
-	s.Network = strField(transObj, "type")
+	s.Network = strings.ToLower(strField(transObj, "type"))
 	s.Path = strField(transObj, "path")
-	if headers, ok := transObj["headers"].(map[string]any); ok {
-		s.Host = strField(headers, "Host")
+	// Parse transport host: http uses []string, httpupgrade uses string, ws uses headers.Host.
+	switch hv := transObj["host"].(type) {
+	case string:
+		if hv != "" {
+			s.Host = hv
+		}
+	case []any:
+		if len(hv) > 0 {
+			if hs, ok := hv[0].(string); ok && hs != "" {
+				s.Host = hs
+			}
+		}
+	}
+	if s.Host == "" {
+		if headers, ok := transObj["headers"].(map[string]any); ok {
+			s.Host = strField(headers, "Host")
+		}
 	}
 
 	switch typ {
@@ -504,7 +617,12 @@ func ParseInboundJSON(id string, data []byte) (*Spec, error) {
 		s.UUID = strField(u0, "uuid")
 		s.Flow = strField(u0, "flow")
 		if boolField(realityObj, "enabled") {
-			s.Protocol = ProtoVLESSReality
+			if s.Network == "http" {
+				s.Protocol = ProtoVLESSHTTP2Reality
+			} else {
+				s.Protocol = ProtoVLESSReality
+				s.Network = "tcp"
+			}
 			s.TLS = true
 			s.TLSEnabled = boolPtr(true)
 			s.Fingerprint = "chrome"
@@ -521,9 +639,6 @@ func ParseInboundJSON(id string, data []byte) (*Spec, error) {
 			if sids, ok := realityObj["short_id"].([]any); ok && len(sids) > 0 {
 				s.ShortID, _ = sids[0].(string)
 			}
-			if s.Network == "" {
-				s.Network = "tcp"
-			}
 		} else {
 			if s.TLSEnabled != nil {
 				s.TLS = *s.TLSEnabled
@@ -536,8 +651,6 @@ func ParseInboundJSON(id string, data []byte) (*Spec, error) {
 				s.Protocol = ProtoVLESSHTTPUpgradeTLS
 			case "http":
 				s.Protocol = ProtoVLESSH2TLS
-			case "tcp":
-				s.Protocol = ProtoVLESSWSTLS
 			default:
 				s.Protocol = ProtoVLESSWSTLS
 				if s.Network == "" {
@@ -545,28 +658,38 @@ func ParseInboundJSON(id string, data []byte) (*Spec, error) {
 				}
 			}
 		}
+
 	case "vmess":
 		s.UUID = strField(u0, "uuid")
 		s.AlterID = intField(u0, "alterId")
 		if s.TLSEnabled != nil {
 			s.TLS = *s.TLSEnabled
 		} else {
-			s.TLS = true
-			s.TLSEnabled = boolPtr(true)
+			s.TLS = false
+			s.TLSEnabled = boolPtr(false)
 		}
 		switch s.Network {
 		case "httpupgrade":
 			s.Protocol = ProtoVMessHTTPUpgradeTLS
 		case "http":
-			s.Protocol = ProtoVMessH2TLS
-		case "tcp":
-			s.Protocol = ProtoVMessWSTLS
-		default:
-			s.Protocol = ProtoVMessWSTLS
-			if s.Network == "" {
-				s.Network = "ws"
+			if s.TLS {
+				s.Protocol = ProtoVMessH2TLS
+			} else {
+				s.Protocol = ProtoVMessHTTP
 			}
+		case "quic":
+			s.Protocol = ProtoVMessQUIC
+		case "ws":
+			if s.TLS {
+				s.Protocol = ProtoVMessWSTLS
+			} else {
+				s.Protocol = ProtoVMessWS
+			}
+		default:
+			s.Protocol = ProtoVMessTCP
+			s.Network = "tcp"
 		}
+
 	case "trojan":
 		s.Password = strField(u0, "password")
 		if s.TLSEnabled != nil {
@@ -575,14 +698,19 @@ func ParseInboundJSON(id string, data []byte) (*Spec, error) {
 			s.TLS = true
 			s.TLSEnabled = boolPtr(true)
 		}
-		if s.Network == "http" {
+		switch s.Network {
+		case "httpupgrade":
+			s.Protocol = ProtoTrojanHTTPUpgradeTLS
+		case "http":
 			s.Protocol = ProtoTrojanH2TLS
-		} else {
+		case "ws":
 			s.Protocol = ProtoTrojanWSTLS
-			if s.Network == "" {
-				s.Network = "ws"
-			}
+		default:
+			s.Protocol = ProtoTrojan
+			s.Network = "tcp"
+			s.Insecure = true
 		}
+
 	case "hysteria2":
 		s.Protocol = ProtoHysteria2
 		s.Password = strField(u0, "password")
@@ -592,6 +720,7 @@ func ParseInboundJSON(id string, data []byte) (*Spec, error) {
 		s.TLS = true
 		s.TLSEnabled = boolPtr(true)
 		s.Insecure = true
+
 	case "tuic":
 		s.Protocol = ProtoTUIC
 		s.UUID = strField(u0, "uuid")
@@ -604,13 +733,7 @@ func ParseInboundJSON(id string, data []byte) (*Spec, error) {
 		s.TLS = true
 		s.TLSEnabled = boolPtr(true)
 		s.Insecure = true
-	case "anytls":
-		s.Protocol = ProtoAnyTLS
-		s.Password = strField(u0, "password")
-		s.Network = "tcp"
-		s.TLS = true
-		s.TLSEnabled = boolPtr(true)
-		s.Insecure = true
+
 	case "shadowsocks":
 		s.Protocol = ProtoShadowsocks
 		s.Method = strField(ib, "method")
@@ -618,6 +741,15 @@ func ParseInboundJSON(id string, data []byte) (*Spec, error) {
 		s.Network = "tcp"
 		s.TLS = false
 		s.TLSEnabled = boolPtr(false)
+
+	case "socks":
+		s.Protocol = ProtoSocks
+		s.Username = strField(u0, "username")
+		s.Password = strField(u0, "password")
+		s.Network = "tcp"
+		s.TLS = false
+		s.TLSEnabled = boolPtr(false)
+
 	default:
 		s.Protocol = typ
 	}
@@ -636,7 +768,7 @@ func ShareURL(s *Spec, serverHost string) string {
 	tagEnc := url.PathEscape(s.Tag)
 
 	switch s.Protocol {
-	case ProtoVLESSReality:
+	case ProtoVLESSReality, ProtoVLESSHTTP2Reality:
 		q := url.Values{}
 		q.Set("encryption", "none")
 		if s.Flow != "" && s.Flow != "none" {
@@ -655,7 +787,17 @@ func ShareURL(s *Spec, serverHost string) string {
 		if s.ShortID != "" {
 			q.Set("sid", s.ShortID)
 		}
-		q.Set("type", "tcp")
+		if s.Protocol == ProtoVLESSHTTP2Reality {
+			q.Set("type", "http")
+			if s.Host != "" {
+				q.Set("host", s.Host)
+			}
+			if s.Path != "" {
+				q.Set("path", s.Path)
+			}
+		} else {
+			q.Set("type", "tcp")
+		}
 		return fmt.Sprintf("vless://%s@%s:%d?%s#%s", s.UUID, addr, s.Port, q.Encode(), tagEnc)
 
 	case ProtoHysteria2:
@@ -687,28 +829,44 @@ func ShareURL(s *Spec, serverHost string) string {
 		}
 		return fmt.Sprintf("tuic://%s:%s@%s:%d?%s#%s", s.UUID, url.QueryEscape(s.Password), addr, s.Port, q.Encode(), tagEnc)
 
-	case ProtoAnyTLS:
+	case ProtoTrojan:
 		q := url.Values{}
-		q.Set("insecure", "1")
-		if s.SNI != "" {
-			q.Set("sni", s.SNI)
+		if s.TLS {
+			q.Set("security", "tls")
+			if s.SNI != "" {
+				q.Set("sni", s.SNI)
+			}
+			q.Set("allowInsecure", "1")
+		} else {
+			q.Set("security", "none")
 		}
-		return fmt.Sprintf("anytls://%s@%s:%d?%s#%s", url.QueryEscape(s.Password), addr, s.Port, q.Encode(), tagEnc)
+		q.Set("type", "tcp")
+		return fmt.Sprintf("trojan://%s@%s:%d?%s#%s", url.QueryEscape(s.Password), addr, s.Port, q.Encode(), tagEnc)
 
 	case ProtoShadowsocks:
 		cred := base64.RawURLEncoding.EncodeToString([]byte(s.Method + ":" + s.Password))
 		return fmt.Sprintf("ss://%s@%s:%d#%s", cred, addr, s.Port, tagEnc)
 
-	case ProtoVMessWSTLS, ProtoVMessHTTPUpgradeTLS, ProtoVMessH2TLS:
+	case ProtoSocks:
+		if s.Username != "" || s.Password != "" {
+			cred := base64.RawURLEncoding.EncodeToString([]byte(s.Username + ":" + s.Password))
+			return fmt.Sprintf("socks://%s@%s:%d#%s", cred, addr, s.Port, tagEnc)
+		}
+		return fmt.Sprintf("socks://%s:%d#%s", addr, s.Port, tagEnc)
+
+	case ProtoVMessWS, ProtoVMessTCP, ProtoVMessHTTP, ProtoVMessQUIC,
+		ProtoVMessWSTLS, ProtoVMessHTTPUpgradeTLS, ProtoVMessH2TLS:
 		netType := s.Network
 		if netType == "http" {
 			netType = "h2"
 		}
-		tlsVal := "tls"
-		portStr := "443"
-		if !s.TLS {
-			tlsVal = ""
-			portStr = strconv.Itoa(s.Port)
+		tlsVal := ""
+		portStr := strconv.Itoa(s.Port)
+		if s.TLS {
+			tlsVal = "tls"
+			if strings.HasSuffix(s.Protocol, "-tls") && s.Host != "" {
+				portStr = "443"
+			}
 		}
 		payload := map[string]string{
 			"v":    "2",
@@ -730,13 +888,17 @@ func ShareURL(s *Spec, serverHost string) string {
 	case ProtoVLESSWSTLS, ProtoVLESSHTTPUpgradeTLS, ProtoVLESSH2TLS:
 		q := url.Values{}
 		q.Set("encryption", "none")
-		port := 443
+		port := s.Port
 		if s.TLS {
 			q.Set("security", "tls")
-			q.Set("sni", s.SNI)
+			if s.SNI != "" {
+				q.Set("sni", s.SNI)
+			}
+			if s.Host != "" {
+				port = 443
+			}
 		} else {
 			q.Set("security", "none")
-			port = s.Port
 		}
 		q.Set("type", s.Network)
 		if s.Host != "" {
@@ -747,15 +909,19 @@ func ShareURL(s *Spec, serverHost string) string {
 		}
 		return fmt.Sprintf("vless://%s@%s:%d?%s#%s", s.UUID, addr, port, q.Encode(), tagEnc)
 
-	case ProtoTrojanWSTLS, ProtoTrojanH2TLS:
+	case ProtoTrojanWSTLS, ProtoTrojanHTTPUpgradeTLS, ProtoTrojanH2TLS:
 		q := url.Values{}
-		port := 443
+		port := s.Port
 		if s.TLS {
 			q.Set("security", "tls")
-			q.Set("sni", s.SNI)
+			if s.SNI != "" {
+				q.Set("sni", s.SNI)
+			}
+			if s.Host != "" {
+				port = 443
+			}
 		} else {
 			q.Set("security", "none")
-			port = s.Port
 		}
 		q.Set("type", s.Network)
 		if s.Host != "" {
@@ -765,6 +931,7 @@ func ShareURL(s *Spec, serverHost string) string {
 			q.Set("path", s.Path)
 		}
 		return fmt.Sprintf("trojan://%s@%s:%d?%s#%s", url.QueryEscape(s.Password), addr, port, q.Encode(), tagEnc)
+
 	default:
 		return ""
 	}

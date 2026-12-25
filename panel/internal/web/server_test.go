@@ -96,6 +96,32 @@ func TestNodeQRAndTrafficQuotaAPI(t *testing.T) {
 	if !created.Enabled {
 		t.Fatalf("expected newly created node enabled")
 	}
+	if created.Listen != "0.0.0.0" {
+		t.Fatalf("expected default listen 0.0.0.0, got %q", created.Listen)
+	}
+	if !strings.Contains(created.ShareURL, "203.0.113.10") {
+		t.Fatalf("expected IPv4 host in share_url, got %q", created.ShareURL)
+	}
+
+	// 1b. Verify GET /api/protocols returns exact 20 pure names without parentheses
+	protoRec := doReq(srv, http.MethodGet, "/api/protocols", nil, cookies)
+	if protoRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/protocols: %d", protoRec.Code)
+	}
+	var protoResp struct {
+		Protocols []map[string]string `json:"protocols"`
+	}
+	if err := json.Unmarshal(protoRec.Body.Bytes(), &protoResp); err != nil {
+		t.Fatalf("decode protocols: %v", err)
+	}
+	if len(protoResp.Protocols) != 20 {
+		t.Fatalf("expected 20 protocols, got %d", len(protoResp.Protocols))
+	}
+	for _, p := range protoResp.Protocols {
+		if strings.ContainsAny(p["label"], "()") {
+			t.Fatalf("protocol label %q contains parentheses", p["label"])
+		}
+	}
 
 	// 2. GET /api/nodes/{name}/qr returns valid image/svg+xml
 	qrRec := doReq(srv, http.MethodGet, "/api/nodes/"+created.Tag+"/qr?ecc=L", nil, cookies)

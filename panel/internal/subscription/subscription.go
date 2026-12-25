@@ -84,18 +84,21 @@ func buildSingBoxOutbound(n *protocol.Spec, serverHost string) map[string]any {
 	}
 
 	switch n.Protocol {
-	case protocol.ProtoVLESSReality:
-		return map[string]any{
+	case protocol.ProtoVLESSReality, protocol.ProtoVLESSHTTP2Reality:
+		fp := n.Fingerprint
+		if fp == "" {
+			fp = "chrome"
+		}
+		ob := map[string]any{
 			"type":        "vless",
 			"tag":         n.Tag,
 			"server":      addr,
 			"server_port": port,
 			"uuid":        n.UUID,
-			"flow":        n.Flow,
 			"tls": map[string]any{
 				"enabled":     true,
 				"server_name": n.SNI,
-				"utls":        map[string]any{"enabled": true, "fingerprint": "chrome"},
+				"utls":        map[string]any{"enabled": true, "fingerprint": fp},
 				"reality": map[string]any{
 					"enabled":    true,
 					"public_key": n.PublicKey,
@@ -103,6 +106,21 @@ func buildSingBoxOutbound(n *protocol.Spec, serverHost string) map[string]any {
 				},
 			},
 		}
+		if n.Flow != "" && n.Flow != "none" {
+			ob["flow"] = n.Flow
+		}
+		if n.Protocol == protocol.ProtoVLESSHTTP2Reality {
+			t := map[string]any{"type": "http"}
+			if n.Host != "" {
+				t["host"] = []string{n.Host}
+			}
+			if n.Path != "" {
+				t["path"] = n.Path
+			}
+			ob["transport"] = t
+		}
+		return ob
+
 	case protocol.ProtoHysteria2:
 		return map[string]any{
 			"type":        "hysteria2",
@@ -116,7 +134,16 @@ func buildSingBoxOutbound(n *protocol.Spec, serverHost string) map[string]any {
 				"insecure":    n.Insecure,
 			},
 		}
+
 	case protocol.ProtoTUIC:
+		cc := n.CongestionControl
+		if cc == "" {
+			cc = "bbr"
+		}
+		alpn := n.ALPN
+		if len(alpn) == 0 {
+			alpn = []string{"h3"}
+		}
 		return map[string]any{
 			"type":               "tuic",
 			"tag":                n.Tag,
@@ -124,27 +151,32 @@ func buildSingBoxOutbound(n *protocol.Spec, serverHost string) map[string]any {
 			"server_port":        port,
 			"uuid":               n.UUID,
 			"password":           n.Password,
-			"congestion_control": "bbr",
+			"congestion_control": cc,
 			"tls": map[string]any{
 				"enabled":     true,
 				"server_name": n.SNI,
-				"alpn":        []string{"h3"},
+				"alpn":        alpn,
 				"insecure":    n.Insecure,
 			},
 		}
-	case protocol.ProtoAnyTLS:
-		return map[string]any{
-			"type":        "anytls",
+
+	case protocol.ProtoTrojan:
+		ob := map[string]any{
+			"type":        "trojan",
 			"tag":         n.Tag,
 			"server":      addr,
 			"server_port": port,
 			"password":    n.Password,
-			"tls": map[string]any{
+		}
+		if n.TLS {
+			ob["tls"] = map[string]any{
 				"enabled":     true,
 				"server_name": n.SNI,
 				"insecure":    n.Insecure,
-			},
+			}
 		}
+		return ob
+
 	case protocol.ProtoShadowsocks:
 		return map[string]any{
 			"type":        "shadowsocks",
@@ -154,51 +186,112 @@ func buildSingBoxOutbound(n *protocol.Spec, serverHost string) map[string]any {
 			"method":      n.Method,
 			"password":    n.Password,
 		}
+
+	case protocol.ProtoSocks:
+		ob := map[string]any{
+			"type":        "socks",
+			"tag":         n.Tag,
+			"server":      addr,
+			"server_port": port,
+		}
+		if n.Username != "" {
+			ob["username"] = n.Username
+		}
+		if n.Password != "" {
+			ob["password"] = n.Password
+		}
+		return ob
+
 	case protocol.ProtoVLESSWSTLS, protocol.ProtoVLESSHTTPUpgradeTLS, protocol.ProtoVLESSH2TLS:
-		return map[string]any{
+		ob := map[string]any{
 			"type":        "vless",
 			"tag":         n.Tag,
 			"server":      addr,
 			"server_port": port,
 			"uuid":        n.UUID,
-			"tls":         map[string]any{"enabled": true, "server_name": n.SNI},
-			"transport":   buildClientTransport(n),
 		}
-	case protocol.ProtoVMessWSTLS, protocol.ProtoVMessHTTPUpgradeTLS, protocol.ProtoVMessH2TLS:
-		return map[string]any{
+		if n.TLS {
+			ob["tls"] = map[string]any{"enabled": true, "server_name": n.SNI}
+		}
+		if tr := buildClientTransport(n); tr != nil {
+			ob["transport"] = tr
+		}
+		return ob
+
+	case protocol.ProtoVMessWS, protocol.ProtoVMessTCP, protocol.ProtoVMessHTTP, protocol.ProtoVMessQUIC,
+		protocol.ProtoVMessWSTLS, protocol.ProtoVMessHTTPUpgradeTLS, protocol.ProtoVMessH2TLS:
+		ob := map[string]any{
 			"type":        "vmess",
 			"tag":         n.Tag,
 			"server":      addr,
 			"server_port": port,
 			"uuid":        n.UUID,
 			"security":    "auto",
-			"tls":         map[string]any{"enabled": true, "server_name": n.SNI},
-			"transport":   buildClientTransport(n),
+			"alter_id":    n.AlterID,
 		}
-	case protocol.ProtoTrojanWSTLS, protocol.ProtoTrojanH2TLS:
-		return map[string]any{
+		if n.TLS {
+			ob["tls"] = map[string]any{"enabled": true, "server_name": n.SNI}
+		}
+		if tr := buildClientTransport(n); tr != nil {
+			ob["transport"] = tr
+		}
+		return ob
+
+	case protocol.ProtoTrojanWSTLS, protocol.ProtoTrojanHTTPUpgradeTLS, protocol.ProtoTrojanH2TLS:
+		ob := map[string]any{
 			"type":        "trojan",
 			"tag":         n.Tag,
 			"server":      addr,
 			"server_port": port,
 			"password":    n.Password,
-			"tls":         map[string]any{"enabled": true, "server_name": n.SNI},
-			"transport":   buildClientTransport(n),
 		}
+		if n.TLS {
+			ob["tls"] = map[string]any{"enabled": true, "server_name": n.SNI}
+		}
+		if tr := buildClientTransport(n); tr != nil {
+			ob["transport"] = tr
+		}
+		return ob
+
 	default:
 		return nil
 	}
 }
 
 func buildClientTransport(n *protocol.Spec) map[string]any {
-	t := map[string]any{
-		"type": n.Network,
-		"path": n.Path,
+	switch n.Network {
+	case "", "tcp":
+		return nil
+	case "quic":
+		return map[string]any{"type": "quic"}
+	case "http":
+		t := map[string]any{"type": "http"}
+		if n.Host != "" {
+			t["host"] = []string{n.Host}
+		}
+		if n.Path != "" {
+			t["path"] = n.Path
+		}
+		return t
+	case "httpupgrade":
+		t := map[string]any{"type": "httpupgrade"}
+		if n.Host != "" {
+			t["host"] = n.Host
+		}
+		if n.Path != "" {
+			t["path"] = n.Path
+		}
+		return t
+	default:
+		t := map[string]any{"type": n.Network}
+		if n.Path != "" {
+			t["path"] = n.Path
+		}
+		if n.Host != "" && n.Network == "ws" {
+			t["headers"] = map[string]string{"Host": n.Host}
+		}
+		return t
 	}
-	if n.Host != "" && (n.Network == "ws" || n.Network == "httpupgrade") {
-		t["headers"] = map[string]string{"Host": n.Host}
-	}
-	return t
 }
 
 // FormatClashYAML generates a Clash Meta / mihomo compatible YAML profile.
@@ -245,23 +338,32 @@ func buildClashProxy(n *protocol.Spec, serverHost string) string {
 
 	var b strings.Builder
 	switch n.Protocol {
-	case protocol.ProtoVLESSReality:
+	case protocol.ProtoVLESSReality, protocol.ProtoVLESSHTTP2Reality:
 		fmt.Fprintf(&b, "  - name: %s\n", yamlQuote(n.Tag))
 		b.WriteString("    type: vless\n")
 		fmt.Fprintf(&b, "    server: %s\n", yamlQuote(addr))
 		fmt.Fprintf(&b, "    port: %d\n", port)
 		fmt.Fprintf(&b, "    uuid: %s\n", yamlQuote(n.UUID))
-		b.WriteString("    network: tcp\n")
+		if n.Protocol == protocol.ProtoVLESSHTTP2Reality {
+			b.WriteString("    network: h2\n")
+		} else {
+			b.WriteString("    network: tcp\n")
+		}
 		b.WriteString("    tls: true\n")
 		b.WriteString("    udp: true\n")
 		if n.Flow != "" {
 			fmt.Fprintf(&b, "    flow: %s\n", yamlQuote(n.Flow))
 		}
 		fmt.Fprintf(&b, "    servername: %s\n", yamlQuote(n.SNI))
-		b.WriteString("    client-fingerprint: chrome\n")
+		fp := n.Fingerprint
+		if fp == "" {
+			fp = "chrome"
+		}
+		fmt.Fprintf(&b, "    client-fingerprint: %s\n", fp)
 		b.WriteString("    reality-opts:\n")
 		fmt.Fprintf(&b, "      public-key: %s\n", yamlQuote(n.PublicKey))
 		fmt.Fprintf(&b, "      short-id: %s\n", yamlQuote(n.ShortID))
+
 	case protocol.ProtoHysteria2:
 		fmt.Fprintf(&b, "  - name: %s\n", yamlQuote(n.Tag))
 		b.WriteString("    type: hysteria2\n")
@@ -270,25 +372,32 @@ func buildClashProxy(n *protocol.Spec, serverHost string) string {
 		fmt.Fprintf(&b, "    password: %s\n", yamlQuote(n.Password))
 		fmt.Fprintf(&b, "    sni: %s\n", yamlQuote(n.SNI))
 		fmt.Fprintf(&b, "    skip-cert-verify: %t\n", n.Insecure)
+
 	case protocol.ProtoTUIC:
+		cc := n.CongestionControl
+		if cc == "" {
+			cc = "bbr"
+		}
 		fmt.Fprintf(&b, "  - name: %s\n", yamlQuote(n.Tag))
 		b.WriteString("    type: tuic\n")
 		fmt.Fprintf(&b, "    server: %s\n", yamlQuote(addr))
 		fmt.Fprintf(&b, "    port: %d\n", port)
 		fmt.Fprintf(&b, "    uuid: %s\n", yamlQuote(n.UUID))
 		fmt.Fprintf(&b, "    password: %s\n", yamlQuote(n.Password))
-		b.WriteString("    congestion-controller: bbr\n")
+		fmt.Fprintf(&b, "    congestion-controller: %s\n", cc)
 		fmt.Fprintf(&b, "    sni: %s\n", yamlQuote(n.SNI))
 		fmt.Fprintf(&b, "    skip-cert-verify: %t\n", n.Insecure)
 		b.WriteString("    alpn: [h3]\n")
-	case protocol.ProtoAnyTLS:
+
+	case protocol.ProtoTrojan:
 		fmt.Fprintf(&b, "  - name: %s\n", yamlQuote(n.Tag))
-		b.WriteString("    type: anytls\n")
+		b.WriteString("    type: trojan\n")
 		fmt.Fprintf(&b, "    server: %s\n", yamlQuote(addr))
 		fmt.Fprintf(&b, "    port: %d\n", port)
 		fmt.Fprintf(&b, "    password: %s\n", yamlQuote(n.Password))
 		fmt.Fprintf(&b, "    sni: %s\n", yamlQuote(n.SNI))
 		fmt.Fprintf(&b, "    skip-cert-verify: %t\n", n.Insecure)
+
 	case protocol.ProtoShadowsocks:
 		fmt.Fprintf(&b, "  - name: %s\n", yamlQuote(n.Tag))
 		b.WriteString("    type: ss\n")
@@ -297,56 +406,88 @@ func buildClashProxy(n *protocol.Spec, serverHost string) string {
 		fmt.Fprintf(&b, "    cipher: %s\n", yamlQuote(n.Method))
 		fmt.Fprintf(&b, "    password: %s\n", yamlQuote(n.Password))
 		b.WriteString("    udp: true\n")
-	case protocol.ProtoVLESSWSTLS, protocol.ProtoVLESSHTTPUpgradeTLS:
+
+	case protocol.ProtoSocks:
+		fmt.Fprintf(&b, "  - name: %s\n", yamlQuote(n.Tag))
+		b.WriteString("    type: socks5\n")
+		fmt.Fprintf(&b, "    server: %s\n", yamlQuote(addr))
+		fmt.Fprintf(&b, "    port: %d\n", port)
+		if n.Username != "" {
+			fmt.Fprintf(&b, "    username: %s\n", yamlQuote(n.Username))
+		}
+		if n.Password != "" {
+			fmt.Fprintf(&b, "    password: %s\n", yamlQuote(n.Password))
+		}
+		b.WriteString("    udp: true\n")
+
+	case protocol.ProtoVLESSWSTLS, protocol.ProtoVLESSHTTPUpgradeTLS, protocol.ProtoVLESSH2TLS:
 		fmt.Fprintf(&b, "  - name: %s\n", yamlQuote(n.Tag))
 		b.WriteString("    type: vless\n")
 		fmt.Fprintf(&b, "    server: %s\n", yamlQuote(addr))
 		fmt.Fprintf(&b, "    port: %d\n", port)
 		fmt.Fprintf(&b, "    uuid: %s\n", yamlQuote(n.UUID))
-		b.WriteString("    tls: true\n")
-		fmt.Fprintf(&b, "    servername: %s\n", yamlQuote(n.SNI))
-		b.WriteString("    network: ws\n")
-		b.WriteString("    ws-opts:\n")
-		fmt.Fprintf(&b, "      path: %s\n", yamlQuote(n.Path))
-		if n.Host != "" {
-			b.WriteString("      headers:\n")
-			fmt.Fprintf(&b, "        Host: %s\n", yamlQuote(n.Host))
+		fmt.Fprintf(&b, "    tls: %t\n", n.TLS)
+		if n.SNI != "" {
+			fmt.Fprintf(&b, "    servername: %s\n", yamlQuote(n.SNI))
 		}
-	case protocol.ProtoVMessWSTLS, protocol.ProtoVMessHTTPUpgradeTLS:
+		writeClashTransport(&b, n)
+
+	case protocol.ProtoVMessWS, protocol.ProtoVMessTCP, protocol.ProtoVMessHTTP, protocol.ProtoVMessQUIC,
+		protocol.ProtoVMessWSTLS, protocol.ProtoVMessHTTPUpgradeTLS, protocol.ProtoVMessH2TLS:
 		fmt.Fprintf(&b, "  - name: %s\n", yamlQuote(n.Tag))
 		b.WriteString("    type: vmess\n")
 		fmt.Fprintf(&b, "    server: %s\n", yamlQuote(addr))
 		fmt.Fprintf(&b, "    port: %d\n", port)
 		fmt.Fprintf(&b, "    uuid: %s\n", yamlQuote(n.UUID))
-		b.WriteString("    alterId: 0\n")
+		fmt.Fprintf(&b, "    alterId: %d\n", n.AlterID)
 		b.WriteString("    cipher: auto\n")
-		b.WriteString("    tls: true\n")
-		fmt.Fprintf(&b, "    servername: %s\n", yamlQuote(n.SNI))
-		b.WriteString("    network: ws\n")
-		b.WriteString("    ws-opts:\n")
-		fmt.Fprintf(&b, "      path: %s\n", yamlQuote(n.Path))
-		if n.Host != "" {
-			b.WriteString("      headers:\n")
-			fmt.Fprintf(&b, "        Host: %s\n", yamlQuote(n.Host))
+		fmt.Fprintf(&b, "    tls: %t\n", n.TLS)
+		if n.SNI != "" {
+			fmt.Fprintf(&b, "    servername: %s\n", yamlQuote(n.SNI))
 		}
-	case protocol.ProtoTrojanWSTLS:
+		writeClashTransport(&b, n)
+
+	case protocol.ProtoTrojanWSTLS, protocol.ProtoTrojanHTTPUpgradeTLS, protocol.ProtoTrojanH2TLS:
 		fmt.Fprintf(&b, "  - name: %s\n", yamlQuote(n.Tag))
 		b.WriteString("    type: trojan\n")
 		fmt.Fprintf(&b, "    server: %s\n", yamlQuote(addr))
 		fmt.Fprintf(&b, "    port: %d\n", port)
 		fmt.Fprintf(&b, "    password: %s\n", yamlQuote(n.Password))
-		fmt.Fprintf(&b, "    sni: %s\n", yamlQuote(n.SNI))
-		b.WriteString("    network: ws\n")
-		b.WriteString("    ws-opts:\n")
-		fmt.Fprintf(&b, "      path: %s\n", yamlQuote(n.Path))
-		if n.Host != "" {
-			b.WriteString("      headers:\n")
-			fmt.Fprintf(&b, "        Host: %s\n", yamlQuote(n.Host))
+		if n.SNI != "" {
+			fmt.Fprintf(&b, "    sni: %s\n", yamlQuote(n.SNI))
 		}
+		writeClashTransport(&b, n)
+
 	default:
 		return ""
 	}
 	return b.String()
+}
+
+func writeClashTransport(b *strings.Builder, n *protocol.Spec) {
+	switch n.Network {
+	case "http":
+		b.WriteString("    network: h2\n")
+		b.WriteString("    h2-opts:\n")
+		if n.Host != "" {
+			fmt.Fprintf(b, "      host: [%s]\n", yamlQuote(n.Host))
+		}
+		if n.Path != "" {
+			fmt.Fprintf(b, "      path: %s\n", yamlQuote(n.Path))
+		}
+	case "ws", "httpupgrade":
+		b.WriteString("    network: ws\n")
+		b.WriteString("    ws-opts:\n")
+		fmt.Fprintf(b, "      path: %s\n", yamlQuote(n.Path))
+		if n.Host != "" {
+			b.WriteString("      headers:\n")
+			fmt.Fprintf(b, "        Host: %s\n", yamlQuote(n.Host))
+		}
+	case "quic":
+		b.WriteString("    network: quic\n")
+	default:
+		b.WriteString("    network: tcp\n")
+	}
 }
 
 func yamlQuote(s string) string {
