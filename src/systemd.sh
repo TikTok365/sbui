@@ -77,6 +77,7 @@ RestartSec=3
 LimitNOFILE=65536
 PrivateTmp=true
 ProtectSystem=full
+ReadWritePaths=${is_core_dir} ${is_log_dir}
 
 [Install]
 WantedBy=multi-user.target
