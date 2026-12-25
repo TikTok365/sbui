@@ -297,9 +297,6 @@ func BuildInboundJSON(s *Spec) ([]byte, error) {
 		"listen":      s.Listen,
 		"listen_port": s.Port,
 	}
-	if s.Sniff != nil {
-		inbound["sniff"] = *s.Sniff
-	}
 
 	switch s.Protocol {
 	case ProtoVLESSReality:
@@ -426,6 +423,17 @@ func BuildInboundJSON(s *Spec) ([]byte, error) {
 	}
 
 	doc := map[string]any{"inbounds": []any{inbound}}
+	// Use modern route rule action (sing-box 1.11+ / required on 1.13+) instead of legacy inbound "sniff" field.
+	if s.Sniff != nil && *s.Sniff {
+		doc["route"] = map[string]any{
+			"rules": []any{
+				map[string]any{
+					"inbound": []string{s.Tag},
+					"action":  "sniff",
+				},
+			},
+		}
+	}
 	return json.MarshalIndent(doc, "", "  ")
 }
 
@@ -433,6 +441,9 @@ func BuildInboundJSON(s *Spec) ([]byte, error) {
 func ParseInboundJSON(id string, data []byte) (*Spec, error) {
 	var raw struct {
 		Inbounds []map[string]any `json:"inbounds"`
+		Route    struct {
+			Rules []map[string]any `json:"rules"`
+		} `json:"route"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, err
@@ -450,6 +461,9 @@ func ParseInboundJSON(id string, data []byte) (*Spec, error) {
 	if _, hasSniff := ib["sniff"]; hasSniff {
 		v := boolField(ib, "sniff")
 		s.Sniff = &v
+	} else {
+		sniffOn := hasSniffRule(raw.Route.Rules, s.Tag)
+		s.Sniff = &sniffOn
 	}
 	typ := strings.ToLower(strField(ib, "type"))
 
@@ -855,4 +869,34 @@ func intField(m map[string]any, key string) int {
 	default:
 		return 0
 	}
+}
+
+func hasSniffRule(rules []map[string]any, tag string) bool {
+	if tag == "" {
+		return false
+	}
+	for _, r := range rules {
+		if strField(r, "action") != "sniff" {
+			continue
+		}
+		switch ib := r["inbound"].(type) {
+		case string:
+			if ib == tag {
+				return true
+			}
+		case []any:
+			for _, v := range ib {
+				if vs, ok := v.(string); ok && vs == tag {
+					return true
+				}
+			}
+		case []string:
+			for _, vs := range ib {
+				if vs == tag {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
