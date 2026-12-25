@@ -132,6 +132,12 @@ func (a *SingBoxAdapter) GetNode(id string) (*protocol.Spec, error) {
 // SaveNode stages changes in a temp directory, validates with `sing-box check`,
 // and atomically replaces the target file only if validation succeeds.
 func (a *SingBoxAdapter) SaveNode(spec *protocol.Spec) (*protocol.Spec, error) {
+	return a.SaveNodeWithState(spec, true)
+}
+
+// SaveNodeWithState saves a node into ConfDir (enabled=true) or ConfDir/.disabled (enabled=false),
+// validating the live configuration with rollback safety.
+func (a *SingBoxAdapter) SaveNodeWithState(spec *protocol.Spec, enabled bool) (*protocol.Spec, error) {
 	if err := protocol.FillDefaults(spec, a.cfg.TLSCert, a.cfg.TLSKey); err != nil {
 		return nil, err
 	}
@@ -152,6 +158,32 @@ func (a *SingBoxAdapter) SaveNode(spec *protocol.Spec) (*protocol.Spec, error) {
 
 	if err := os.MkdirAll(a.cfg.ConfDir, 0o755); err != nil {
 		return nil, err
+	}
+
+	activePath := filepath.Join(a.cfg.ConfDir, id)
+	disabledPath := filepath.Join(a.disabledDir(), id)
+
+	if !enabled {
+		if err := os.MkdirAll(a.disabledDir(), 0o755); err != nil {
+			return nil, err
+		}
+		tmpFile := disabledPath + ".tmp"
+		if err := os.WriteFile(tmpFile, data, 0o600); err != nil {
+			return nil, err
+		}
+		if err := os.Rename(tmpFile, disabledPath); err != nil {
+			_ = os.Remove(tmpFile)
+			return nil, err
+		}
+		// If it was previously enabled, remove the active file and reload.
+		if _, err := os.Stat(activePath); err == nil {
+			if err := os.Remove(activePath); err != nil {
+				return nil, err
+			}
+			_ = a.restartLocked()
+		}
+		spec.Enabled = false
+		return spec, nil
 	}
 
 	// Stage existing configs + new/updated file into a temp dir for atomic validation.
@@ -181,15 +213,16 @@ func (a *SingBoxAdapter) SaveNode(spec *protocol.Spec) (*protocol.Spec, error) {
 	}
 
 	// Atomic write inside ConfDir (same filesystem) -> rename.
-	target := filepath.Join(a.cfg.ConfDir, id)
-	tmpFile := target + ".tmp"
+	tmpFile := activePath + ".tmp"
 	if err := os.WriteFile(tmpFile, data, 0o600); err != nil {
 		return nil, err
 	}
-	if err := os.Rename(tmpFile, target); err != nil {
+	if err := os.Rename(tmpFile, activePath); err != nil {
 		_ = os.Remove(tmpFile)
 		return nil, err
 	}
+	// If it previously lived in .disabled/, clean up the stale copy.
+	_ = os.Remove(disabledPath)
 
 	// Best-effort restart after successful save.
 	spec.Enabled = true

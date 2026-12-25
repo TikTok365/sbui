@@ -147,57 +147,136 @@
     `;
   }
 
+  function toDateInput(unixSec) {
+    if (!unixSec) return "";
+    const d = new Date(unixSec * 1000);
+    const pad = (x) => String(x).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }
+
+  function dateInputToUnix(dateStr) {
+    if (!dateStr) return 0;
+    const parts = dateStr.split("-").map(Number);
+    if (parts.length !== 3 || parts.some(isNaN)) return 0;
+    // End of selected day (local time 23:59:59)
+    return Math.floor(new Date(parts[0], parts[1] - 1, parts[2], 23, 59, 59).getTime() / 1000);
+  }
+
+  function transportLabel(n) {
+    if (n.protocol === "vless-reality") return "reality";
+    if (n.protocol === "hysteria2" || n.protocol === "tuic") return "quic";
+    if (n.network === "http") return "h2";
+    return n.network || "tcp";
+  }
+
+  function protoBadgeClass(proto) {
+    if (proto === "hysteria2" || proto === "tuic") return "proto-badge proto-quic";
+    if (proto === "shadowsocks") return "proto-badge proto-ss";
+    if (proto.endsWith("-tls")) return "proto-badge proto-stream";
+    return "proto-badge";
+  }
+
+  function renderExpireBadge(expireAt) {
+    if (!expireAt) return `<span class="status-pill pill-on">无限期</span>`;
+    const nowSec = Math.floor(Date.now() / 1000);
+    const dateStr = new Date(expireAt * 1000).toLocaleDateString();
+    if (nowSec >= expireAt) {
+      return `<span class="status-pill pill-quota" title="${escapeAttr(dateStr)}">已过期</span>`;
+    }
+    return `<span>${escapeHtml(dateStr)}</span>`;
+  }
+
+  async function apiGen(type, method = "") {
+    const qs = new URLSearchParams({ type });
+    if (method) qs.set("method", method);
+    const res = await api(`api/utils/gen?${qs.toString()}`);
+    if (!res.ok) {
+      const d = await res.json().catch(() => ({}));
+      throw new Error(d.error || "生成失败");
+    }
+    return res.json();
+  }
+
+  function renderNodesStats() {
+    let up = 0, down = 0, enabled = 0, abnormal = 0;
+    for (const n of state.nodes) {
+      up += Number(n.upload) || 0;
+      down += Number(n.download) || 0;
+      if (n.enabled !== false && !n.disabled_by_quota) enabled++;
+      if (n.enabled === false || n.disabled_by_quota) abnormal++;
+    }
+    $("nodes-stats").innerHTML = `
+      <div class="nodes-stat-card">
+        <div class="stat-label">总上传 / 总下载</div>
+        <div class="stat-value">↑${formatBytes(up)} <span class="muted">/</span> ↓${formatBytes(down)}</div>
+      </div>
+      <div class="nodes-stat-card">
+        <div class="stat-label">总用量</div>
+        <div class="stat-value">${formatBytes(up + down)}</div>
+      </div>
+      <div class="nodes-stat-card">
+        <div class="stat-label">入站数量</div>
+        <div class="stat-value">${state.nodes.length} <span class="muted" style="font-size:0.8rem">(启用 ${enabled})</span></div>
+      </div>
+      <div class="nodes-stat-card">
+        <div class="stat-label">异常 / 停用</div>
+        <div class="stat-value ${abnormal > 0 ? "badge-bad" : ""}">${abnormal}</div>
+      </div>
+    `;
+  }
+
   async function loadNodes() {
     const res = await api("api/nodes");
     if (res.status === 401) return showLogin();
     if (!res.ok) return;
     const d = await res.json();
     state.nodes = d.nodes || [];
+    renderNodesStats();
     const tbody = $("nodes-tbody");
     if (state.nodes.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:24px;">暂无节点，点击右上角「+ 添加节点」创建</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--muted);padding:24px;">暂无节点，点击右上角「+ 添加节点」创建</td></tr>`;
       return;
     }
     tbody.innerHTML = state.nodes
       .map((n) => {
         const enabled = n.enabled !== false;
-        const pill = n.disabled_by_quota
-          ? `<span class="status-pill pill-quota">超额停用</span>`
-          : enabled
-          ? `<span class="status-pill pill-on">启用中</span>`
-          : `<span class="status-pill pill-off">已停用</span>`;
         const used = (Number(n.upload) || 0) + (Number(n.download) || 0);
         const quota = Number(n.quota_bytes) || 0;
-        let progHtml = "";
-        if (quota > 0) {
-          const pct = Math.min(100, Math.round((used / quota) * 100));
-          const cls = used >= quota ? "prog-danger" : pct >= 80 ? "prog-warn" : "prog-ok";
-          progHtml = `<div class="progress-track"><div class="progress-fill ${cls}" style="width:${pct}%"></div></div>`;
-        }
-        const expireText = n.expire_at
-          ? ` · 到期 ${new Date(n.expire_at * 1000).toLocaleDateString()}`
+        const quotaLabel = quota > 0 ? formatBytes(quota) : "无限";
+        const pct = quota > 0 ? Math.min(100, Math.round((used / quota) * 100)) : 0;
+        const progCls = quota > 0 && used >= quota ? "prog-danger" : pct >= 80 ? "prog-warn" : "prog-ok";
+        const statusHint = n.disabled_by_quota
+          ? ` <span class="status-pill pill-quota">超额</span>`
           : "";
         return `
       <tr>
-        <td><strong>${escapeHtml(n.tag)}</strong><div class="muted">${escapeHtml(n.id)}</div></td>
-        <td>${escapeHtml(n.protocol)}</td>
-        <td>${pill}</td>
-        <td>${n.port}</td>
-        <td class="traffic-cell">
-          <div class="traffic-meta">↑${formatBytes(n.upload)} ↓${formatBytes(n.download)}${quota > 0 ? ` / ${formatBytes(quota)}` : ""}${escapeHtml(expireText)}</div>
-          ${progHtml}
-        </td>
-        <td>${escapeHtml(n.host || n.sni || "-")}</td>
         <td>
-          <div class="row-actions">
-            <button class="btn btn-ghost btn-sm" data-action="share" data-id="${escapeAttr(n.id)}">二维码</button>
-            <button class="btn btn-ghost btn-sm" data-action="quota" data-id="${escapeAttr(n.id)}">配额</button>
-            <button class="btn btn-ghost btn-sm" data-action="reset" data-id="${escapeAttr(n.id)}">重置</button>
-            <button class="btn btn-ghost btn-sm" data-action="toggle" data-id="${escapeAttr(n.id)}">${enabled ? "停用" : "启用"}</button>
-            <button class="btn btn-ghost btn-sm" data-action="edit" data-id="${escapeAttr(n.id)}">编辑</button>
-            <button class="btn btn-danger btn-sm" data-action="del" data-id="${escapeAttr(n.id)}">删除</button>
+          <div class="row-actions-compact">
+            <button class="btn-icon" title="编辑" data-action="edit" data-id="${escapeAttr(n.id)}">编辑</button>
+            <button class="btn-icon" title="二维码分享" data-action="share" data-id="${escapeAttr(n.id)}">二维码</button>
+            <button class="btn-icon" title="配额设置" data-action="quota" data-id="${escapeAttr(n.id)}">配额</button>
+            <button class="btn-icon" title="重置流量" data-action="reset" data-id="${escapeAttr(n.id)}">重置</button>
+            <button class="btn-icon danger" title="删除" data-action="del" data-id="${escapeAttr(n.id)}">删除</button>
           </div>
         </td>
+        <td>
+          <label class="switch" title="${enabled ? "点击停用" : "点击启用"}">
+            <input type="checkbox" data-action="toggle-switch" data-id="${escapeAttr(n.id)}" ${enabled ? "checked" : ""}>
+            <span class="slider"></span>
+          </label>${statusHint}
+        </td>
+        <td><strong>${escapeHtml(n.tag)}</strong><div class="muted" style="font-size:0.75rem">${escapeHtml(n.id)}</div></td>
+        <td><span class="${protoBadgeClass(n.protocol)}">${escapeHtml(n.protocol)}</span></td>
+        <td class="port-mono">${n.port}</td>
+        <td class="traffic-bar-wrap">
+          <div class="traffic-nums">
+            <span>↑${formatBytes(n.upload)} ↓${formatBytes(n.download)}</span>
+            <span class="traffic-quota-tag">${quotaLabel}</span>
+          </div>
+          <div class="progress-track" style="width:100%"><div class="progress-fill ${progCls}" style="width:${quota > 0 ? pct : 0}%"></div></div>
+        </td>
+        <td><span class="trans-badge">${escapeHtml(transportLabel(n))}</span></td>
+        <td>${renderExpireBadge(n.expire_at)}</td>
       </tr>`;
       })
       .join("");
@@ -236,18 +315,135 @@
     }
   }
 
+  function renderProtocolFields(proto) {
+    document.querySelectorAll(".proto-section").forEach((el) => el.classList.add("hidden"));
+    const title = $("proto-section-title");
+    if (proto === "vless-reality") {
+      title.textContent = "VLESS-REALITY 专属参数";
+      $("section-reality").classList.remove("hidden");
+    } else if (proto === "hysteria2") {
+      title.textContent = "Hysteria2 专属参数";
+      $("section-hysteria2").classList.remove("hidden");
+    } else if (proto === "tuic") {
+      title.textContent = "TUIC v5 专属参数";
+      $("section-tuic").classList.remove("hidden");
+    } else if (proto === "anytls") {
+      title.textContent = "AnyTLS 专属参数";
+      $("section-anytls").classList.remove("hidden");
+    } else if (proto === "shadowsocks") {
+      title.textContent = "Shadowsocks 专属参数";
+      $("section-shadowsocks").classList.remove("hidden");
+    } else {
+      title.textContent = "VMess / VLESS / Trojan 传输与 TLS 参数";
+      $("section-stream").classList.remove("hidden");
+      const isTrojan = proto.startsWith("trojan-");
+      const isVMess = proto.startsWith("vmess-");
+      $("f-stream-uuid-wrap").classList.toggle("hidden", isTrojan);
+      $("f-stream-pass-wrap").classList.toggle("hidden", !isTrojan);
+      $("f-stream-aid-wrap").classList.toggle("hidden", !isVMess);
+      if (!$("node-id").value) {
+        if (proto.includes("httpupgrade")) $("f-stream-network").value = "httpupgrade";
+        else if (proto.includes("-h2-")) $("f-stream-network").value = "http";
+        else $("f-stream-network").value = "ws";
+      }
+    }
+  }
+
   function openNodeModal(node = null) {
     $("modal-title").textContent = node ? "编辑节点" : "添加节点";
     $("node-id").value = node?.id || "";
-    $("node-protocol").value = node?.protocol || (state.protocols[0]?.id || "vless-reality");
-    $("node-port").value = node?.port || Math.floor(15000 + Math.random() * 40000);
+    const proto = node?.protocol || (state.protocols[0]?.id || "vless-reality");
+    $("node-protocol").value = proto;
     $("node-tag").value = node?.tag || "";
-    $("node-sni").value = node?.sni || "";
-    $("node-host").value = node?.host || "";
-    $("node-path").value = node?.path || "";
-    $("node-uuid").value = node?.uuid || "";
-    $("node-password").value = node?.password || "";
-    $("node-method").value = node?.method || "";
+    $("node-listen").value = node?.listen || "";
+    $("node-port").value = node?.port || Math.floor(15000 + Math.random() * 40000);
+    $("node-enabled").checked = node ? node.enabled !== false : true;
+    $("node-sniff").checked = node && typeof node.sniff === "boolean" ? node.sniff : true;
+    $("node-quota-gb").value = node?.quota_bytes ? (node.quota_bytes / (1024 * 1024 * 1024)).toFixed(2) : "0";
+    $("node-expire-date").value = toDateInput(node?.expire_at);
+    $("node-reset-day").value = node?.reset_day || 0;
+
+    // Reset all protocol-specific inputs first
+    $("f-reality-uuid").value = "";
+    $("f-reality-flow").value = "xtls-rprx-vision";
+    $("f-reality-sni").value = "";
+    $("f-reality-hs-server").value = "";
+    $("f-reality-hs-port").value = "";
+    $("f-reality-priv").value = "";
+    $("f-reality-pub").value = "";
+    $("f-reality-sid").value = "";
+    $("f-reality-fp").value = "chrome";
+
+    $("f-hy2-pass").value = "";
+    $("f-hy2-sni").value = "";
+    $("f-hy2-alpn").value = "";
+    $("f-hy2-up").value = "";
+    $("f-hy2-down").value = "";
+
+    $("f-tuic-uuid").value = "";
+    $("f-tuic-pass").value = "";
+    $("f-tuic-cc").value = "bbr";
+    $("f-tuic-alpn").value = "h3";
+    $("f-tuic-sni").value = "";
+
+    $("f-anytls-pass").value = "";
+    $("f-anytls-sni").value = "";
+
+    $("f-ss-method").value = "2022-blake3-aes-256-gcm";
+    $("f-ss-pass").value = "";
+
+    $("f-stream-uuid").value = "";
+    $("f-stream-pass").value = "";
+    $("f-stream-aid").value = "0";
+    $("f-stream-network").value = "ws";
+    $("f-stream-host").value = "";
+    $("f-stream-path").value = "";
+    $("f-stream-tls").checked = true;
+    $("f-stream-sni").value = "";
+
+    // Backfill when editing
+    if (node) {
+      if (proto === "vless-reality") {
+        $("f-reality-uuid").value = node.uuid || "";
+        $("f-reality-flow").value = node.flow || "";
+        $("f-reality-sni").value = node.sni || "";
+        $("f-reality-hs-server").value = node.handshake_server || "";
+        $("f-reality-hs-port").value = node.handshake_port || "";
+        $("f-reality-priv").value = node.private_key || "";
+        $("f-reality-pub").value = node.public_key || "";
+        $("f-reality-sid").value = node.short_id || "";
+        $("f-reality-fp").value = node.fingerprint || "chrome";
+      } else if (proto === "hysteria2") {
+        $("f-hy2-pass").value = node.password || "";
+        $("f-hy2-sni").value = node.sni || "";
+        $("f-hy2-alpn").value = Array.isArray(node.alpn) ? node.alpn.join(",") : "";
+        $("f-hy2-up").value = node.up_mbps || "";
+        $("f-hy2-down").value = node.down_mbps || "";
+      } else if (proto === "tuic") {
+        $("f-tuic-uuid").value = node.uuid || "";
+        $("f-tuic-pass").value = node.password || "";
+        $("f-tuic-cc").value = node.congestion_control || "bbr";
+        $("f-tuic-alpn").value = Array.isArray(node.alpn) && node.alpn.length ? node.alpn.join(",") : "h3";
+        $("f-tuic-sni").value = node.sni || "";
+      } else if (proto === "anytls") {
+        $("f-anytls-pass").value = node.password || "";
+        $("f-anytls-sni").value = node.sni || "";
+      } else if (proto === "shadowsocks") {
+        $("f-ss-method").value = node.method || "2022-blake3-aes-256-gcm";
+        $("f-ss-pass").value = node.password || "";
+      } else {
+        $("f-stream-uuid").value = node.uuid || "";
+        $("f-stream-pass").value = node.password || "";
+        $("f-stream-aid").value = node.alter_id || 0;
+        $("f-stream-network").value = node.network || "ws";
+        $("f-stream-host").value = node.host || "";
+        $("f-stream-path").value = node.path || "";
+        $("f-stream-tls").checked = typeof node.tls_enabled === "boolean" ? node.tls_enabled : node.tls !== false;
+        $("f-stream-sni").value = node.sni || "";
+      }
+    }
+
+    renderProtocolFields(proto);
     $("node-modal").classList.remove("hidden");
   }
 
@@ -338,6 +534,39 @@
   $("btn-refresh-nodes").addEventListener("click", loadNodes);
   $("modal-close").addEventListener("click", () => $("node-modal").classList.add("hidden"));
   $("modal-cancel").addEventListener("click", () => $("node-modal").classList.add("hidden"));
+  $("node-protocol").addEventListener("change", (e) => renderProtocolFields(e.target.value));
+
+  // Utility generator buttons inside node modal
+  $("btn-gen-port").addEventListener("click", async () => {
+    try {
+      const d = await apiGen("port");
+      $("node-port").value = d.port || d.value;
+    } catch (err) { toast(err.message); }
+  });
+  $("btn-gen-reality").addEventListener("click", async () => {
+    try {
+      const d = await apiGen("reality");
+      $("f-reality-priv").value = d.private_key;
+      $("f-reality-pub").value = d.public_key;
+      toast("已生成新的 Reality 密钥对");
+    } catch (err) { toast(err.message); }
+  });
+  $("btn-gen-ss").addEventListener("click", async () => {
+    try {
+      const method = $("f-ss-method").value;
+      const d = await apiGen("ss2022", method);
+      $("f-ss-pass").value = d.password || d.value;
+    } catch (err) { toast(err.message); }
+  });
+  document.querySelectorAll("button[data-gen]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        const d = await apiGen(btn.dataset.gen);
+        const target = $(btn.dataset.target);
+        if (target) target.value = d.value || d.uuid || d.password || d.short_id || "";
+      } catch (err) { toast(err.message); }
+    });
+  });
   function currentQRURL(node) {
     const ecc = $("qr-ecc").value || "L";
     if (!node) {
@@ -450,17 +679,74 @@
   $("node-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const id = $("node-id").value;
+    const proto = $("node-protocol").value;
+    const gb = parseFloat($("node-quota-gb").value || "0");
+    const quotaBytes = gb > 0 ? Math.round(gb * 1024 * 1024 * 1024) : 0;
+    const expireAt = dateInputToUnix($("node-expire-date").value);
+    const resetDay = parseInt($("node-reset-day").value || "0", 10);
+
     const payload = {
-      protocol: $("node-protocol").value,
-      port: Number($("node-port").value),
+      protocol: proto,
       tag: $("node-tag").value.trim(),
-      sni: $("node-sni").value.trim(),
-      host: $("node-host").value.trim(),
-      path: $("node-path").value.trim(),
-      uuid: $("node-uuid").value.trim(),
-      password: $("node-password").value.trim(),
-      method: $("node-method").value,
+      listen: $("node-listen").value.trim(),
+      port: Number($("node-port").value),
+      enabled: $("node-enabled").checked,
+      sniff: $("node-sniff").checked,
+      quota_bytes: quotaBytes,
+      expire_at: expireAt,
+      reset_day: resetDay,
     };
+
+    const parseALPN = (str) =>
+      String(str || "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+    if (proto === "vless-reality") {
+      payload.uuid = $("f-reality-uuid").value.trim();
+      payload.flow = $("f-reality-flow").value;
+      payload.sni = $("f-reality-sni").value.trim();
+      payload.handshake_server = $("f-reality-hs-server").value.trim();
+      const hp = parseInt($("f-reality-hs-port").value || "0", 10);
+      if (hp > 0) payload.handshake_port = hp;
+      payload.private_key = $("f-reality-priv").value.trim();
+      payload.public_key = $("f-reality-pub").value.trim();
+      payload.short_id = $("f-reality-sid").value.trim();
+      payload.fingerprint = $("f-reality-fp").value;
+    } else if (proto === "hysteria2") {
+      payload.password = $("f-hy2-pass").value.trim();
+      payload.sni = $("f-hy2-sni").value.trim();
+      const alpn = parseALPN($("f-hy2-alpn").value);
+      if (alpn.length) payload.alpn = alpn;
+      const up = parseInt($("f-hy2-up").value || "0", 10);
+      const down = parseInt($("f-hy2-down").value || "0", 10);
+      if (up > 0) payload.up_mbps = up;
+      if (down > 0) payload.down_mbps = down;
+    } else if (proto === "tuic") {
+      payload.uuid = $("f-tuic-uuid").value.trim();
+      payload.password = $("f-tuic-pass").value.trim();
+      payload.congestion_control = $("f-tuic-cc").value;
+      const alpn = parseALPN($("f-tuic-alpn").value);
+      if (alpn.length) payload.alpn = alpn;
+      payload.sni = $("f-tuic-sni").value.trim();
+    } else if (proto === "anytls") {
+      payload.password = $("f-anytls-pass").value.trim();
+      payload.sni = $("f-anytls-sni").value.trim();
+    } else if (proto === "shadowsocks") {
+      payload.method = $("f-ss-method").value;
+      payload.password = $("f-ss-pass").value.trim();
+    } else {
+      payload.uuid = $("f-stream-uuid").value.trim();
+      payload.password = $("f-stream-pass").value.trim();
+      payload.alter_id = parseInt($("f-stream-aid").value || "0", 10);
+      payload.network = $("f-stream-network").value;
+      payload.host = $("f-stream-host").value.trim();
+      payload.path = $("f-stream-path").value.trim();
+      payload.tls_enabled = $("f-stream-tls").checked;
+      payload.sni = $("f-stream-sni").value.trim();
+    }
+
     const res = await api(id ? `api/nodes/${encodeURIComponent(id)}` : "api/nodes", {
       method: id ? "PUT" : "POST",
       body: JSON.stringify(payload),
@@ -473,6 +759,27 @@
     $("node-modal").classList.add("hidden");
     toast(id ? "节点已更新" : "节点已创建");
     await Promise.all([loadNodes(), loadStatus(), loadSub()]);
+  });
+
+  $("nodes-tbody").addEventListener("change", async (e) => {
+    const input = e.target.closest('input[data-action="toggle-switch"]');
+    if (!input) return;
+    const id = input.dataset.id;
+    const target = input.checked;
+    input.disabled = true;
+    const res = await api(`api/nodes/${encodeURIComponent(id)}/toggle`, {
+      method: "POST",
+      body: JSON.stringify({ enabled: target }),
+    });
+    input.disabled = false;
+    if (res.ok) {
+      toast(target ? "节点已启用" : "节点已停用");
+      await Promise.all([loadNodes(), loadStatus(), loadSub()]);
+    } else {
+      const d = await res.json().catch(() => ({}));
+      input.checked = !target;
+      toast(d.error || "切换状态失败");
+    }
   });
 
   $("nodes-tbody").addEventListener("click", async (e) => {
@@ -493,18 +800,6 @@
         await Promise.all([loadNodes(), loadStatus()]);
       } else {
         toast("重置失败");
-      }
-    } else if (btn.dataset.action === "toggle") {
-      const target = node.enabled === false;
-      const res = await api(`api/nodes/${encodeURIComponent(id)}/toggle`, {
-        method: "POST",
-        body: JSON.stringify({ enabled: target }),
-      });
-      if (res.ok) {
-        toast(target ? "节点已启用" : "节点已停用");
-        await Promise.all([loadNodes(), loadStatus()]);
-      } else {
-        toast("切换状态失败");
       }
     } else if (btn.dataset.action === "edit") {
       openNodeModal(node);

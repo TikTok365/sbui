@@ -194,3 +194,121 @@ func TestNodeQRAndTrafficQuotaAPI(t *testing.T) {
 		t.Fatalf("expected disabled after manual toggle off")
 	}
 }
+
+func TestUtilsGenAndDisabledCustomRealityNode(t *testing.T) {
+	srv, cfg, cookies := setupTestServer(t)
+
+	// 1. Test GET /api/utils/gen for all types
+	for _, typ := range []string{"uuid", "password", "ss2022", "reality", "shortid", "port"} {
+		rec := doReq(srv, http.MethodGet, "/api/utils/gen?type="+typ, nil, cookies)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /api/utils/gen?type=%s failed: %d %s", typ, rec.Code, rec.Body.String())
+		}
+	}
+	// Test POST /api/utils/generate for reality keypair
+	genRec := doReq(srv, http.MethodPost, "/api/utils/generate", map[string]string{"type": "reality"}, cookies)
+	if genRec.Code != http.StatusOK {
+		t.Fatalf("POST /api/utils/generate failed: %d %s", genRec.Code, genRec.Body.String())
+	}
+	var kp struct {
+		PrivateKey string `json:"private_key"`
+		PublicKey  string `json:"public_key"`
+	}
+	_ = json.Unmarshal(genRec.Body.Bytes(), &kp)
+	if kp.PrivateKey == "" || kp.PublicKey == "" {
+		t.Fatalf("expected non-empty reality keypair: %+v", kp)
+	}
+
+	// 2. Create disabled VLESS-REALITY node with full custom params
+	expireFuture := time.Now().Add(7 * 24 * time.Hour).Unix()
+	createRec := doReq(srv, http.MethodPost, "/api/nodes", map[string]any{
+		"protocol":         protocol.ProtoVLESSReality,
+		"tag":              "custom-reality",
+		"listen":           "0.0.0.0",
+		"port":             4435,
+		"enabled":          false,
+		"sniff":            false,
+		"flow":             "xtls-rprx-vision",
+		"sni":              "www.apple.com",
+		"handshake_server": "www.icloud.com",
+		"handshake_port":   8443,
+		"private_key":      kp.PrivateKey,
+		"short_id":         "deadbeef",
+		"fingerprint":      "safari",
+		"quota_gb":         10.5,
+		"expire_at":        expireFuture,
+		"reset_day":        15,
+	}, cookies)
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("create disabled reality: %d %s", createRec.Code, createRec.Body.String())
+	}
+	var created protocol.Spec
+	_ = json.Unmarshal(createRec.Body.Bytes(), &created)
+	if created.Enabled {
+		t.Fatalf("expected created node disabled")
+	}
+	if _, err := os.Stat(filepath.Join(cfg.ConfDir, ".disabled", created.ID)); err != nil {
+		t.Fatalf("expected node file in .disabled/: %v", err)
+	}
+	if created.Listen != "0.0.0.0" || created.Sniff == nil || *created.Sniff != false {
+		t.Fatalf("listen/sniff mismatch: listen=%q sniff=%v", created.Listen, created.Sniff)
+	}
+	if created.HandshakeServer != "www.icloud.com" || created.HandshakePort != 8443 {
+		t.Fatalf("handshake mismatch: %q:%d", created.HandshakeServer, created.HandshakePort)
+	}
+	if created.ShortID != "deadbeef" || created.Fingerprint != "safari" || created.PublicKey != kp.PublicKey {
+		t.Fatalf("reality fields mismatch: sid=%q fp=%q pbk=%q", created.ShortID, created.Fingerprint, created.PublicKey)
+	}
+	if created.QuotaBytes <= 0 || created.ExpireAt != expireFuture || created.ResetDay != 15 {
+		t.Fatalf("quota/expire/reset mismatch: quota=%d expire=%d reset=%d", created.QuotaBytes, created.ExpireAt, created.ResetDay)
+	}
+	if !strings.Contains(created.ShareURL, "fp=safari") {
+		t.Fatalf("expected share_url to include fp=safari: %s", created.ShareURL)
+	}
+
+	// 3. Toggle enabled -> moves back to active conf dir
+	toggleRec := doReq(srv, http.MethodPost, "/api/nodes/"+created.ID+"/toggle", map[string]bool{"enabled": true}, cookies)
+	if toggleRec.Code != http.StatusOK {
+		t.Fatalf("toggle on failed: %d %s", toggleRec.Code, toggleRec.Body.String())
+	}
+	var toggled protocol.Spec
+	_ = json.Unmarshal(toggleRec.Body.Bytes(), &toggled)
+	if !toggled.Enabled {
+		t.Fatalf("expected enabled after toggle on")
+	}
+
+	// 4. Explicit empty flow clears flow on update
+	updRec := doReq(srv, http.MethodPut, "/api/nodes/"+created.ID, map[string]any{
+		"protocol":         protocol.ProtoVLESSReality,
+		"tag":              "custom-reality",
+		"listen":           "0.0.0.0",
+		"port":             4436,
+		"flow":             "",
+		"sni":              "www.cloudflare.com",
+		"handshake_server": "www.cloudflare.com",
+		"handshake_port":   443,
+		"private_key":      kp.PrivateKey,
+		"short_id":         "deadbeef",
+		"fingerprint":      "firefox",
+	}, cookies)
+	if updRec.Code != http.StatusOK {
+		t.Fatalf("update failed: %d %s", updRec.Code, updRec.Body.String())
+	}
+	var updated protocol.Spec
+	_ = json.Unmarshal(updRec.Body.Bytes(), &updated)
+	if updated.Port != 4436 || updated.Flow != "" || updated.SNI != "www.cloudflare.com" || updated.Fingerprint != "firefox" {
+		t.Fatalf("updated mismatch: %+v", updated)
+	}
+
+	// 5. Expired node cannot be manually toggled ON (returns explicit Chinese error)
+	past := time.Now().Add(-24 * time.Hour).Unix()
+	_ = doReq(srv, http.MethodPut, "/api/nodes/"+created.ID+"/quota", map[string]any{
+		"quota_bytes": 0,
+		"expire_at":   past,
+		"reset_day":   0,
+	}, cookies)
+	errRec := doReq(srv, http.MethodPost, "/api/nodes/"+created.ID+"/toggle", map[string]bool{"enabled": true}, cookies)
+	if errRec.Code != http.StatusBadRequest || !strings.Contains(errRec.Body.String(), "到期") {
+		t.Fatalf("expected 400 with expiry hint, got %d %s", errRec.Code, errRec.Body.String())
+	}
+}

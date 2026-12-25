@@ -110,3 +110,54 @@ func TestSingBoxAdapterSetNodeEnabled(t *testing.T) {
 		t.Fatalf("expected 1 enabled node, got %+v", nodes)
 	}
 }
+
+func TestSingBoxAdapterSaveNodeDisabled(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &config.Config{
+		ConfDir:  dir,
+		TLSCert:  "/tmp/self.crt",
+		TLSKey:   "/tmp/self.key",
+		MockMode: true,
+	}
+	a := NewSingBoxAdapter(cfg)
+
+	spec, err := a.SaveNodeWithState(&protocol.Spec{
+		Protocol: protocol.ProtoVLESSReality,
+		Port:     4432,
+		Tag:      "disabled-create",
+		Listen:   "0.0.0.0",
+	}, false)
+	if err != nil {
+		t.Fatalf("SaveNodeWithState disabled: %v", err)
+	}
+	if spec.Enabled {
+		t.Fatalf("expected spec.Enabled=false")
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".disabled", spec.ID)); err != nil {
+		t.Fatalf("expected file in .disabled/: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, spec.ID)); !os.IsNotExist(err) {
+		t.Fatalf("did not expect file in active conf dir")
+	}
+
+	// Update while enabling moves file to active dir and cleans .disabled/
+	updated, err := a.SaveNodeWithState(&protocol.Spec{
+		ID:       spec.ID,
+		Protocol: protocol.ProtoVLESSReality,
+		Port:     4433,
+		Tag:      "disabled-create",
+		Listen:   "0.0.0.0",
+	}, true)
+	if err != nil {
+		t.Fatalf("SaveNodeWithState enable: %v", err)
+	}
+	if !updated.Enabled {
+		t.Fatalf("expected updated.Enabled=true")
+	}
+	if _, err := os.Stat(filepath.Join(dir, spec.ID)); err != nil {
+		t.Fatalf("expected file in active conf dir: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".disabled", spec.ID)); !os.IsNotExist(err) {
+		t.Fatalf("expected stale file removed from .disabled/")
+	}
+}

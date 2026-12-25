@@ -33,36 +33,48 @@ const (
 
 // Spec defines a single node configuration (one node = one /etc/sing-box/conf/*.json file).
 type Spec struct {
-	ID         string `json:"id"`       // Filename without path, e.g. "vless-reality-4430.json"
-	Protocol   string `json:"protocol"` // e.g. "vless-reality", "hysteria2", ...
-	Tag        string `json:"tag"`
-	Listen     string `json:"listen"`
-	Port       int    `json:"port"`
-	UUID       string `json:"uuid,omitempty"`
-	Password   string `json:"password,omitempty"`
-	Method     string `json:"method,omitempty"`
-	Flow       string `json:"flow,omitempty"`
-	SNI        string `json:"sni,omitempty"`
-	Host       string `json:"host,omitempty"`
-	Path       string `json:"path,omitempty"`
-	Network    string `json:"network,omitempty"` // tcp, ws, httpupgrade, http
-	TLS        bool   `json:"tls"`
-	Insecure   bool   `json:"insecure,omitempty"`
-	PrivateKey string `json:"private_key,omitempty"`
-	PublicKey  string `json:"public_key,omitempty"`
-	ShortID    string `json:"short_id,omitempty"`
-	CertPath   string `json:"cert_path,omitempty"`
-	KeyPath         string `json:"key_path,omitempty"`
-	ShareURL        string `json:"share_url,omitempty"`
-	Enabled         bool   `json:"enabled"`
-	Upload          int64  `json:"upload"`
-	Download        int64  `json:"download"`
-	Total           int64  `json:"total"`
-	QuotaBytes      int64  `json:"quota_bytes"`
-	ExpireAt        int64  `json:"expire_at,omitempty"`
-	ResetDay        int    `json:"reset_day,omitempty"`
-	DisabledByQuota bool   `json:"disabled_by_quota"`
+	ID                string   `json:"id"`       // Filename without path, e.g. "vless-reality-4430.json"
+	Protocol          string   `json:"protocol"` // e.g. "vless-reality", "hysteria2", ...
+	Tag               string   `json:"tag"`
+	Listen            string   `json:"listen"`
+	Port              int      `json:"port"`
+	Sniff             *bool    `json:"sniff,omitempty"`
+	UUID              string   `json:"uuid,omitempty"`
+	Password          string   `json:"password,omitempty"`
+	Method            string   `json:"method,omitempty"`
+	Flow              string   `json:"flow,omitempty"`
+	SNI               string   `json:"sni,omitempty"`
+	HandshakeServer   string   `json:"handshake_server,omitempty"`
+	HandshakePort     int      `json:"handshake_port,omitempty"`
+	Fingerprint       string   `json:"fingerprint,omitempty"`
+	Host              string   `json:"host,omitempty"`
+	Path              string   `json:"path,omitempty"`
+	Network           string   `json:"network,omitempty"` // tcp, ws, httpupgrade, http
+	AlterID           int      `json:"alter_id,omitempty"`
+	UpMbps            int      `json:"up_mbps,omitempty"`
+	DownMbps          int      `json:"down_mbps,omitempty"`
+	CongestionControl string   `json:"congestion_control,omitempty"`
+	ALPN              []string `json:"alpn,omitempty"`
+	TLS               bool     `json:"tls"`
+	TLSEnabled        *bool    `json:"tls_enabled,omitempty"`
+	Insecure          bool     `json:"insecure,omitempty"`
+	PrivateKey        string   `json:"private_key,omitempty"`
+	PublicKey         string   `json:"public_key,omitempty"`
+	ShortID           string   `json:"short_id,omitempty"`
+	CertPath          string   `json:"cert_path,omitempty"`
+	KeyPath           string   `json:"key_path,omitempty"`
+	ShareURL          string   `json:"share_url,omitempty"`
+	Enabled           bool     `json:"enabled"`
+	Upload            int64    `json:"upload"`
+	Download          int64    `json:"download"`
+	Total             int64    `json:"total"`
+	QuotaBytes        int64    `json:"quota_bytes"`
+	ExpireAt          int64    `json:"expire_at,omitempty"`
+	ResetDay          int      `json:"reset_day,omitempty"`
+	DisabledByQuota   bool     `json:"disabled_by_quota"`
 }
+
+func boolPtr(v bool) *bool { return &v }
 
 // ListSupported returns metadata for all supported protocols.
 func ListSupported() []map[string]string {
@@ -101,6 +113,9 @@ func FillDefaults(s *Spec, defaultCert, defaultKey string) error {
 			s.Listen = "::"
 		}
 	}
+	if s.Sniff == nil {
+		s.Sniff = boolPtr(true)
+	}
 
 	switch s.Protocol {
 	case ProtoVLESSReality:
@@ -109,9 +124,20 @@ func FillDefaults(s *Spec, defaultCert, defaultKey string) error {
 		}
 		if s.Flow == "" {
 			s.Flow = "xtls-rprx-vision"
+		} else if s.Flow == "none" {
+			s.Flow = ""
 		}
 		if s.SNI == "" {
 			s.SNI = "www.cloudflare.com"
+		}
+		if s.HandshakeServer == "" {
+			s.HandshakeServer = s.SNI
+		}
+		if s.HandshakePort <= 0 || s.HandshakePort > 65535 {
+			s.HandshakePort = 443
+		}
+		if s.Fingerprint == "" {
+			s.Fingerprint = "chrome"
 		}
 		if s.PrivateKey == "" {
 			priv, pub, err := GenerateRealityKeypair()
@@ -128,8 +154,11 @@ func FillDefaults(s *Spec, defaultCert, defaultKey string) error {
 		if s.ShortID == "" {
 			s.ShortID = RandomHex(8)
 		}
-		s.Network = "tcp"
+		if s.Network == "" {
+			s.Network = "tcp"
+		}
 		s.TLS = true
+		s.TLSEnabled = boolPtr(true)
 	case ProtoHysteria2:
 		if s.Password == "" {
 			s.Password = NewUUID()
@@ -143,7 +172,9 @@ func FillDefaults(s *Spec, defaultCert, defaultKey string) error {
 		if s.KeyPath == "" {
 			s.KeyPath = defaultKey
 		}
+		s.Network = "quic"
 		s.TLS = true
+		s.TLSEnabled = boolPtr(true)
 		s.Insecure = true
 	case ProtoTUIC:
 		if s.UUID == "" {
@@ -151,6 +182,12 @@ func FillDefaults(s *Spec, defaultCert, defaultKey string) error {
 		}
 		if s.Password == "" {
 			s.Password = RandomHex(12)
+		}
+		if s.CongestionControl == "" {
+			s.CongestionControl = "bbr"
+		}
+		if len(s.ALPN) == 0 {
+			s.ALPN = []string{"h3"}
 		}
 		if s.SNI == "" {
 			s.SNI = "www.bing.com"
@@ -161,7 +198,9 @@ func FillDefaults(s *Spec, defaultCert, defaultKey string) error {
 		if s.KeyPath == "" {
 			s.KeyPath = defaultKey
 		}
+		s.Network = "quic"
 		s.TLS = true
+		s.TLSEnabled = boolPtr(true)
 		s.Insecure = true
 	case ProtoAnyTLS:
 		if s.Password == "" {
@@ -176,21 +215,22 @@ func FillDefaults(s *Spec, defaultCert, defaultKey string) error {
 		if s.KeyPath == "" {
 			s.KeyPath = defaultKey
 		}
+		if s.Network == "" {
+			s.Network = "tcp"
+		}
 		s.TLS = true
+		s.TLSEnabled = boolPtr(true)
 		s.Insecure = true
 	case ProtoShadowsocks:
 		if s.Method == "" {
 			s.Method = "2022-blake3-aes-256-gcm"
 		}
 		if s.Password == "" {
-			n := 32
-			if strings.Contains(s.Method, "128") {
-				n = 16
-			}
-			s.Password = RandomBase64(n)
+			s.Password = GenerateSSPassword(s.Method)
 		}
 		s.Network = "tcp"
 		s.TLS = false
+		s.TLSEnabled = boolPtr(false)
 	case ProtoVMessWSTLS, ProtoVLESSWSTLS, ProtoTrojanWSTLS,
 		ProtoVMessHTTPUpgradeTLS, ProtoVLESSHTTPUpgradeTLS,
 		ProtoVMessH2TLS, ProtoVLESSH2TLS, ProtoTrojanH2TLS:
@@ -203,10 +243,22 @@ func FillDefaults(s *Spec, defaultCert, defaultKey string) error {
 				s.UUID = NewUUID()
 			}
 		}
-		if s.Path == "" {
-			s.Path = "/" + RandomHex(6)
-		} else if !strings.HasPrefix(s.Path, "/") {
-			s.Path = "/" + s.Path
+		if s.Network == "" {
+			switch {
+			case strings.Contains(s.Protocol, "httpupgrade"):
+				s.Network = "httpupgrade"
+			case strings.Contains(s.Protocol, "-h2-"):
+				s.Network = "http"
+			default:
+				s.Network = "ws"
+			}
+		}
+		if s.Network != "tcp" {
+			if s.Path == "" {
+				s.Path = "/" + RandomHex(6)
+			} else if !strings.HasPrefix(s.Path, "/") {
+				s.Path = "/" + s.Path
+			}
 		}
 		if s.Host == "" && s.SNI != "" {
 			s.Host = s.SNI
@@ -214,15 +266,14 @@ func FillDefaults(s *Spec, defaultCert, defaultKey string) error {
 		if s.SNI == "" && s.Host != "" {
 			s.SNI = s.Host
 		}
-		switch {
-		case strings.Contains(s.Protocol, "httpupgrade"):
-			s.Network = "httpupgrade"
-		case strings.Contains(s.Protocol, "-h2-"):
-			s.Network = "http"
-		default:
-			s.Network = "ws"
+		if s.TLSEnabled == nil {
+			s.TLSEnabled = boolPtr(true)
 		}
-		s.TLS = true
+		s.TLS = *s.TLSEnabled
+		if s.TLS && s.CertPath == "" && defaultCert != "" && s.Listen != "127.0.0.1" {
+			s.CertPath = defaultCert
+			s.KeyPath = defaultKey
+		}
 	default:
 		return fmt.Errorf("unsupported protocol: %s", s.Protocol)
 	}
@@ -246,12 +297,25 @@ func BuildInboundJSON(s *Spec) ([]byte, error) {
 		"listen":      s.Listen,
 		"listen_port": s.Port,
 	}
+	if s.Sniff != nil {
+		inbound["sniff"] = *s.Sniff
+	}
 
 	switch s.Protocol {
 	case ProtoVLESSReality:
 		inbound["type"] = "vless"
-		inbound["users"] = []map[string]any{
-			{"uuid": s.UUID, "flow": s.Flow},
+		u := map[string]any{"uuid": s.UUID}
+		if s.Flow != "" && s.Flow != "none" {
+			u["flow"] = s.Flow
+		}
+		inbound["users"] = []map[string]any{u}
+		hsServer := s.HandshakeServer
+		if hsServer == "" {
+			hsServer = s.SNI
+		}
+		hsPort := s.HandshakePort
+		if hsPort <= 0 || hsPort > 65535 {
+			hsPort = 443
 		}
 		inbound["tls"] = map[string]any{
 			"enabled":     true,
@@ -259,8 +323,8 @@ func BuildInboundJSON(s *Spec) ([]byte, error) {
 			"reality": map[string]any{
 				"enabled": true,
 				"handshake": map[string]any{
-					"server":      s.SNI,
-					"server_port": 443,
+					"server":      hsServer,
+					"server_port": hsPort,
 				},
 				"private_key": s.PrivateKey,
 				"short_id":    []string{s.ShortID},
@@ -271,22 +335,40 @@ func BuildInboundJSON(s *Spec) ([]byte, error) {
 		inbound["users"] = []map[string]any{
 			{"password": s.Password},
 		}
-		inbound["tls"] = map[string]any{
+		if s.UpMbps > 0 {
+			inbound["up_mbps"] = s.UpMbps
+		}
+		if s.DownMbps > 0 {
+			inbound["down_mbps"] = s.DownMbps
+		}
+		tlsCfg := map[string]any{
 			"enabled":          true,
 			"server_name":      s.SNI,
 			"certificate_path": s.CertPath,
 			"key_path":         s.KeyPath,
 		}
+		if len(s.ALPN) > 0 {
+			tlsCfg["alpn"] = s.ALPN
+		}
+		inbound["tls"] = tlsCfg
 	case ProtoTUIC:
 		inbound["type"] = "tuic"
 		inbound["users"] = []map[string]any{
 			{"uuid": s.UUID, "password": s.Password},
 		}
-		inbound["congestion_control"] = "bbr"
+		cc := s.CongestionControl
+		if cc == "" {
+			cc = "bbr"
+		}
+		inbound["congestion_control"] = cc
+		alpn := s.ALPN
+		if len(alpn) == 0 {
+			alpn = []string{"h3"}
+		}
 		inbound["tls"] = map[string]any{
 			"enabled":          true,
 			"server_name":      s.SNI,
-			"alpn":             []string{"h3"},
+			"alpn":             alpn,
 			"certificate_path": s.CertPath,
 			"key_path":         s.KeyPath,
 		}
@@ -312,17 +394,33 @@ func BuildInboundJSON(s *Spec) ([]byte, error) {
 		inbound["type"] = baseType
 		if baseType == "trojan" {
 			inbound["users"] = []map[string]any{{"password": s.Password}}
+		} else if baseType == "vmess" {
+			inbound["users"] = []map[string]any{{"uuid": s.UUID, "alterId": s.AlterID}}
 		} else {
 			inbound["users"] = []map[string]any{{"uuid": s.UUID}}
 		}
-		transport := map[string]any{
-			"type": s.Network,
-			"path": s.Path,
+		if s.Network != "" && s.Network != "tcp" {
+			transport := map[string]any{
+				"type": s.Network,
+				"path": s.Path,
+			}
+			if s.Host != "" && (s.Network == "ws" || s.Network == "httpupgrade") {
+				transport["headers"] = map[string]string{"Host": s.Host}
+			}
+			inbound["transport"] = transport
 		}
-		if s.Host != "" && (s.Network == "ws" || s.Network == "httpupgrade") {
-			transport["headers"] = map[string]string{"Host": s.Host}
+		if s.TLSEnabled != nil && *s.TLSEnabled && s.CertPath != "" && s.KeyPath != "" {
+			inbound["tls"] = map[string]any{
+				"enabled":          true,
+				"server_name":      s.SNI,
+				"certificate_path": s.CertPath,
+				"key_path":         s.KeyPath,
+			}
+		} else if s.TLSEnabled != nil && !*s.TLSEnabled {
+			inbound["tls"] = map[string]any{
+				"enabled": false,
+			}
 		}
-		inbound["transport"] = transport
 	default:
 		return nil, fmt.Errorf("unsupported protocol: %s", s.Protocol)
 	}
@@ -349,6 +447,10 @@ func ParseInboundJSON(id string, data []byte) (*Spec, error) {
 		Listen: strField(ib, "listen"),
 		Port:   intField(ib, "listen_port"),
 	}
+	if _, hasSniff := ib["sniff"]; hasSniff {
+		v := boolField(ib, "sniff")
+		s.Sniff = &v
+	}
 	typ := strings.ToLower(strField(ib, "type"))
 
 	users, _ := ib["users"].([]any)
@@ -364,6 +466,19 @@ func ParseInboundJSON(id string, data []byte) (*Spec, error) {
 	s.SNI = strField(tlsObj, "server_name")
 	s.CertPath = strField(tlsObj, "certificate_path")
 	s.KeyPath = strField(tlsObj, "key_path")
+	if alpnArr, ok := tlsObj["alpn"].([]any); ok {
+		for _, a := range alpnArr {
+			if as, ok := a.(string); ok && as != "" {
+				s.ALPN = append(s.ALPN, as)
+			}
+		}
+	}
+	if tlsObj != nil {
+		if _, hasEnabled := tlsObj["enabled"]; hasEnabled {
+			tv := boolField(tlsObj, "enabled")
+			s.TLSEnabled = &tv
+		}
+	}
 	s.Network = strField(transObj, "type")
 	s.Path = strField(transObj, "path")
 	if headers, ok := transObj["headers"].(map[string]any); ok {
@@ -377,11 +492,17 @@ func ParseInboundJSON(id string, data []byte) (*Spec, error) {
 		if boolField(realityObj, "enabled") {
 			s.Protocol = ProtoVLESSReality
 			s.TLS = true
+			s.TLSEnabled = boolPtr(true)
+			s.Fingerprint = "chrome"
 			s.PrivateKey = strField(realityObj, "private_key")
 			if s.PrivateKey != "" {
 				if pub, err := DeriveRealityPublicKey(s.PrivateKey); err == nil {
 					s.PublicKey = pub
 				}
+			}
+			if hs, ok := realityObj["handshake"].(map[string]any); ok {
+				s.HandshakeServer = strField(hs, "server")
+				s.HandshakePort = intField(hs, "server_port")
 			}
 			if sids, ok := realityObj["short_id"].([]any); ok && len(sids) > 0 {
 				s.ShortID, _ = sids[0].(string)
@@ -390,59 +511,99 @@ func ParseInboundJSON(id string, data []byte) (*Spec, error) {
 				s.Network = "tcp"
 			}
 		} else {
-			s.TLS = true
+			if s.TLSEnabled != nil {
+				s.TLS = *s.TLSEnabled
+			} else {
+				s.TLS = true
+				s.TLSEnabled = boolPtr(true)
+			}
 			switch s.Network {
 			case "httpupgrade":
 				s.Protocol = ProtoVLESSHTTPUpgradeTLS
 			case "http":
 				s.Protocol = ProtoVLESSH2TLS
+			case "tcp":
+				s.Protocol = ProtoVLESSWSTLS
 			default:
 				s.Protocol = ProtoVLESSWSTLS
-				s.Network = "ws"
+				if s.Network == "" {
+					s.Network = "ws"
+				}
 			}
 		}
 	case "vmess":
 		s.UUID = strField(u0, "uuid")
-		s.TLS = true
+		s.AlterID = intField(u0, "alterId")
+		if s.TLSEnabled != nil {
+			s.TLS = *s.TLSEnabled
+		} else {
+			s.TLS = true
+			s.TLSEnabled = boolPtr(true)
+		}
 		switch s.Network {
 		case "httpupgrade":
 			s.Protocol = ProtoVMessHTTPUpgradeTLS
 		case "http":
 			s.Protocol = ProtoVMessH2TLS
+		case "tcp":
+			s.Protocol = ProtoVMessWSTLS
 		default:
 			s.Protocol = ProtoVMessWSTLS
-			s.Network = "ws"
+			if s.Network == "" {
+				s.Network = "ws"
+			}
 		}
 	case "trojan":
 		s.Password = strField(u0, "password")
-		s.TLS = true
+		if s.TLSEnabled != nil {
+			s.TLS = *s.TLSEnabled
+		} else {
+			s.TLS = true
+			s.TLSEnabled = boolPtr(true)
+		}
 		if s.Network == "http" {
 			s.Protocol = ProtoTrojanH2TLS
 		} else {
 			s.Protocol = ProtoTrojanWSTLS
-			s.Network = "ws"
+			if s.Network == "" {
+				s.Network = "ws"
+			}
 		}
 	case "hysteria2":
 		s.Protocol = ProtoHysteria2
 		s.Password = strField(u0, "password")
+		s.UpMbps = intField(ib, "up_mbps")
+		s.DownMbps = intField(ib, "down_mbps")
+		s.Network = "quic"
 		s.TLS = true
+		s.TLSEnabled = boolPtr(true)
 		s.Insecure = true
 	case "tuic":
 		s.Protocol = ProtoTUIC
 		s.UUID = strField(u0, "uuid")
 		s.Password = strField(u0, "password")
+		s.CongestionControl = strField(ib, "congestion_control")
+		if s.CongestionControl == "" {
+			s.CongestionControl = "bbr"
+		}
+		s.Network = "quic"
 		s.TLS = true
+		s.TLSEnabled = boolPtr(true)
 		s.Insecure = true
 	case "anytls":
 		s.Protocol = ProtoAnyTLS
 		s.Password = strField(u0, "password")
+		s.Network = "tcp"
 		s.TLS = true
+		s.TLSEnabled = boolPtr(true)
 		s.Insecure = true
 	case "shadowsocks":
 		s.Protocol = ProtoShadowsocks
 		s.Method = strField(ib, "method")
 		s.Password = strField(ib, "password")
 		s.Network = "tcp"
+		s.TLS = false
+		s.TLSEnabled = boolPtr(false)
 	default:
 		s.Protocol = typ
 	}
@@ -464,12 +625,16 @@ func ShareURL(s *Spec, serverHost string) string {
 	case ProtoVLESSReality:
 		q := url.Values{}
 		q.Set("encryption", "none")
-		if s.Flow != "" {
+		if s.Flow != "" && s.Flow != "none" {
 			q.Set("flow", s.Flow)
 		}
 		q.Set("security", "reality")
 		q.Set("sni", s.SNI)
-		q.Set("fp", "chrome")
+		fp := s.Fingerprint
+		if fp == "" {
+			fp = "chrome"
+		}
+		q.Set("fp", fp)
 		if s.PublicKey != "" {
 			q.Set("pbk", s.PublicKey)
 		}
@@ -485,12 +650,23 @@ func ShareURL(s *Spec, serverHost string) string {
 		if s.SNI != "" {
 			q.Set("sni", s.SNI)
 		}
+		if len(s.ALPN) > 0 {
+			q.Set("alpn", strings.Join(s.ALPN, ","))
+		}
 		return fmt.Sprintf("hysteria2://%s@%s:%d?%s#%s", url.QueryEscape(s.Password), addr, s.Port, q.Encode(), tagEnc)
 
 	case ProtoTUIC:
 		q := url.Values{}
-		q.Set("congestion_control", "bbr")
-		q.Set("alpn", "h3")
+		cc := s.CongestionControl
+		if cc == "" {
+			cc = "bbr"
+		}
+		q.Set("congestion_control", cc)
+		if len(s.ALPN) > 0 {
+			q.Set("alpn", strings.Join(s.ALPN, ","))
+		} else {
+			q.Set("alpn", "h3")
+		}
 		q.Set("allow_insecure", "1")
 		if s.SNI != "" {
 			q.Set("sni", s.SNI)
@@ -514,18 +690,24 @@ func ShareURL(s *Spec, serverHost string) string {
 		if netType == "http" {
 			netType = "h2"
 		}
+		tlsVal := "tls"
+		portStr := "443"
+		if !s.TLS {
+			tlsVal = ""
+			portStr = strconv.Itoa(s.Port)
+		}
 		payload := map[string]string{
 			"v":    "2",
 			"ps":   s.Tag,
 			"add":  addr,
-			"port": "443",
+			"port": portStr,
 			"id":   s.UUID,
-			"aid":  "0",
+			"aid":  strconv.Itoa(s.AlterID),
 			"net":  netType,
 			"type": "none",
 			"host": s.Host,
 			"path": s.Path,
-			"tls":  "tls",
+			"tls":  tlsVal,
 			"sni":  s.SNI,
 		}
 		b, _ := json.Marshal(payload)
@@ -534,8 +716,14 @@ func ShareURL(s *Spec, serverHost string) string {
 	case ProtoVLESSWSTLS, ProtoVLESSHTTPUpgradeTLS, ProtoVLESSH2TLS:
 		q := url.Values{}
 		q.Set("encryption", "none")
-		q.Set("security", "tls")
-		q.Set("sni", s.SNI)
+		port := 443
+		if s.TLS {
+			q.Set("security", "tls")
+			q.Set("sni", s.SNI)
+		} else {
+			q.Set("security", "none")
+			port = s.Port
+		}
 		q.Set("type", s.Network)
 		if s.Host != "" {
 			q.Set("host", s.Host)
@@ -543,12 +731,18 @@ func ShareURL(s *Spec, serverHost string) string {
 		if s.Path != "" {
 			q.Set("path", s.Path)
 		}
-		return fmt.Sprintf("vless://%s@%s:443?%s#%s", s.UUID, addr, q.Encode(), tagEnc)
+		return fmt.Sprintf("vless://%s@%s:%d?%s#%s", s.UUID, addr, port, q.Encode(), tagEnc)
 
 	case ProtoTrojanWSTLS, ProtoTrojanH2TLS:
 		q := url.Values{}
-		q.Set("security", "tls")
-		q.Set("sni", s.SNI)
+		port := 443
+		if s.TLS {
+			q.Set("security", "tls")
+			q.Set("sni", s.SNI)
+		} else {
+			q.Set("security", "none")
+			port = s.Port
+		}
 		q.Set("type", s.Network)
 		if s.Host != "" {
 			q.Set("host", s.Host)
@@ -556,7 +750,7 @@ func ShareURL(s *Spec, serverHost string) string {
 		if s.Path != "" {
 			q.Set("path", s.Path)
 		}
-		return fmt.Sprintf("trojan://%s@%s:443?%s#%s", url.QueryEscape(s.Password), addr, q.Encode(), tagEnc)
+		return fmt.Sprintf("trojan://%s@%s:%d?%s#%s", url.QueryEscape(s.Password), addr, port, q.Encode(), tagEnc)
 	default:
 		return ""
 	}
@@ -612,6 +806,18 @@ func RandomBase64(nBytes int) string {
 	b := make([]byte, nBytes)
 	_, _ = rand.Read(b)
 	return base64.StdEncoding.EncodeToString(b)
+}
+
+// GenerateSSPassword generates a compliant Shadowsocks password for the given method.
+func GenerateSSPassword(method string) string {
+	m := strings.ToLower(strings.TrimSpace(method))
+	if strings.HasPrefix(m, "2022-") {
+		if strings.Contains(m, "128") {
+			return RandomBase64(16)
+		}
+		return RandomBase64(32)
+	}
+	return RandomHex(16)
 }
 
 func strField(m map[string]any, key string) string {

@@ -18,8 +18,9 @@ type Record struct {
 	ExpireAt        int64 `json:"expire_at,omitempty"`      // Unix seconds; 0 = never expires
 	ResetDay        int   `json:"reset_day,omitempty"`      // 1..28; 0 = disabled
 	LastResetAt     int64 `json:"last_reset_at,omitempty"`  // Unix seconds
-	DisabledByQuota bool  `json:"disabled_by_quota"`
-	UpdatedAt       int64 `json:"updated_at"`
+	DisabledByQuota bool   `json:"disabled_by_quota"`
+	Fingerprint     string `json:"fingerprint,omitempty"`
+	UpdatedAt       int64  `json:"updated_at"`
 }
 
 // Summary aggregates traffic across all nodes.
@@ -171,6 +172,20 @@ func (s *Store) SetDisabledByQuota(key string, disabled bool, now time.Time) (Re
 		return r, err
 	}
 	return r, nil
+}
+
+// SetFingerprint persists the client-side uTLS fingerprint metadata for a node.
+func (s *Store) SetFingerprint(key, fp string, now time.Time) error {
+	if key == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.records[key]
+	r.Fingerprint = fp
+	r.UpdatedAt = now.Unix()
+	s.records[key] = r
+	return s.saveLocked()
 }
 
 // Delete removes the traffic record for key.

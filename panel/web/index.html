@@ -79,17 +79,19 @@
             <button id="btn-add-node" class="btn btn-primary">+ 添加节点</button>
           </div>
         </div>
+        <div class="nodes-stats-grid" id="nodes-stats"></div>
         <div class="card table-wrap">
-          <table>
+          <table class="nodes-table">
             <thead>
               <tr>
-                <th>标签 / 文件</th>
-                <th>协议</th>
-                <th>状态</th>
-                <th>端口</th>
-                <th>流量 / 配额</th>
-                <th>SNI / 域名</th>
                 <th>操作</th>
+                <th>启用</th>
+                <th>备注 / 标签</th>
+                <th>协议</th>
+                <th>端口</th>
+                <th>流量 ↑/↓</th>
+                <th>传输</th>
+                <th>到期时间</th>
               </tr>
             </thead>
             <tbody id="nodes-tbody"></tbody>
@@ -155,41 +157,178 @@
 
   <!-- Node Modal -->
   <div id="node-modal" class="modal hidden">
-    <div class="modal-card">
+    <div class="modal-card modal-node">
       <div class="modal-head">
         <h3 id="modal-title">添加节点</h3>
         <button id="modal-close" class="btn btn-ghost btn-sm">✕</button>
       </div>
       <form id="node-form">
         <input type="hidden" id="node-id">
+
+        <div class="form-section-title">基础与通用参数</div>
         <div class="form-grid">
+          <label>备注 / 节点标签
+            <input type="text" id="node-tag" placeholder="留空自动生成">
+          </label>
           <label>协议
             <select id="node-protocol" required></select>
           </label>
+          <label>监听 IP (listen)
+            <input type="text" id="node-listen" placeholder="留空默认 :: (反代节点 127.0.0.1)">
+          </label>
           <label>端口
-            <input type="number" id="node-port" min="1" max="65535" required>
+            <div class="input-with-btn">
+              <input type="number" id="node-port" min="1" max="65535" required>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-gen-port">随机</button>
+            </div>
           </label>
-          <label>节点标签 (可选)
-            <input type="text" id="node-tag" placeholder="留空自动生成">
+          <label>总流量 (GB，0 = 无限制)
+            <input type="number" id="node-quota-gb" min="0" step="0.01" value="0">
           </label>
-          <label>SNI / 域名
-            <input type="text" id="node-sni" placeholder="www.cloudflare.com">
+          <label>到期时间 (留空无限期)
+            <input type="date" id="node-expire-date">
           </label>
-          <label>Host (WS/H2/HU 可选)
-            <input type="text" id="node-host" placeholder="example.com">
+          <label>每月重置日 (0 = 不重置，1-28)
+            <input type="number" id="node-reset-day" min="0" max="28" step="1" value="0">
           </label>
-          <label>Path (WS/H2/HU 可选)
-            <input type="text" id="node-path" placeholder="/ws">
+          <div class="switch-row-group">
+            <label class="switch-field">
+              <span>启用节点</span>
+              <span class="switch">
+                <input type="checkbox" id="node-enabled" checked>
+                <span class="slider"></span>
+              </span>
+            </label>
+            <label class="switch-field">
+              <span>Sniffing</span>
+              <span class="switch">
+                <input type="checkbox" id="node-sniff" checked>
+                <span class="slider"></span>
+              </span>
+            </label>
+          </div>
+        </div>
+
+        <div class="form-section-title" id="proto-section-title">协议专属参数</div>
+
+        <!-- VLESS-REALITY -->
+        <div id="section-reality" class="proto-section form-grid hidden">
+          <label class="span-2">UUID
+            <div class="input-with-btn">
+              <input type="text" id="f-reality-uuid" placeholder="留空自动生成">
+              <button type="button" class="btn btn-ghost btn-sm" data-gen="uuid" data-target="f-reality-uuid">随机</button>
+            </div>
           </label>
-          <label>UUID (留空自动生成)
-            <input type="text" id="node-uuid">
+          <label>Flow
+            <select id="f-reality-flow">
+              <option value="xtls-rprx-vision">xtls-rprx-vision</option>
+              <option value="">无 (空)</option>
+            </select>
           </label>
-          <label>密码 (留空自动生成)
-            <input type="text" id="node-password">
+          <label>SNI (server_name)
+            <input type="text" id="f-reality-sni" placeholder="www.cloudflare.com">
           </label>
-          <label>加密方式 (SS)
-            <select id="node-method">
-              <option value="">默认 (2022-blake3-aes-256-gcm)</option>
+          <label>Handshake Server
+            <input type="text" id="f-reality-hs-server" placeholder="留空默认跟随 SNI">
+          </label>
+          <label>Handshake Port
+            <input type="number" id="f-reality-hs-port" min="1" max="65535" placeholder="443">
+          </label>
+          <label class="span-2">Private Key
+            <div class="input-with-btn">
+              <input type="text" id="f-reality-priv" placeholder="留空自动生成">
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-gen-reality">重新生成密钥对</button>
+            </div>
+          </label>
+          <label class="span-2">Public Key (客户端 pbk)
+            <input type="text" id="f-reality-pub" placeholder="自动由 Private Key 推导" readonly>
+          </label>
+          <label>Short ID
+            <div class="input-with-btn">
+              <input type="text" id="f-reality-sid" placeholder="留空自动生成">
+              <button type="button" class="btn btn-ghost btn-sm" data-gen="shortid" data-target="f-reality-sid">随机</button>
+            </div>
+          </label>
+          <label>Fingerprint (uTLS)
+            <select id="f-reality-fp">
+              <option value="chrome">chrome</option>
+              <option value="firefox">firefox</option>
+              <option value="safari">safari</option>
+              <option value="edge">edge</option>
+              <option value="ios">ios</option>
+              <option value="random">random</option>
+            </select>
+          </label>
+        </div>
+
+        <!-- Hysteria2 -->
+        <div id="section-hysteria2" class="proto-section form-grid hidden">
+          <label class="span-2">密码
+            <div class="input-with-btn">
+              <input type="text" id="f-hy2-pass" placeholder="留空自动生成">
+              <button type="button" class="btn btn-ghost btn-sm" data-gen="password" data-target="f-hy2-pass">随机</button>
+            </div>
+          </label>
+          <label>SNI
+            <input type="text" id="f-hy2-sni" placeholder="www.bing.com">
+          </label>
+          <label>ALPN (逗号分隔，可选)
+            <input type="text" id="f-hy2-alpn" placeholder="h3">
+          </label>
+          <label>上行限速 (Mbps，可选)
+            <input type="number" id="f-hy2-up" min="0" placeholder="0 = 不限">
+          </label>
+          <label>下行限速 (Mbps，可选)
+            <input type="number" id="f-hy2-down" min="0" placeholder="0 = 不限">
+          </label>
+        </div>
+
+        <!-- TUIC -->
+        <div id="section-tuic" class="proto-section form-grid hidden">
+          <label class="span-2">UUID
+            <div class="input-with-btn">
+              <input type="text" id="f-tuic-uuid" placeholder="留空自动生成">
+              <button type="button" class="btn btn-ghost btn-sm" data-gen="uuid" data-target="f-tuic-uuid">随机</button>
+            </div>
+          </label>
+          <label class="span-2">密码
+            <div class="input-with-btn">
+              <input type="text" id="f-tuic-pass" placeholder="留空自动生成">
+              <button type="button" class="btn btn-ghost btn-sm" data-gen="password" data-target="f-tuic-pass">随机</button>
+            </div>
+          </label>
+          <label>拥塞控制
+            <select id="f-tuic-cc">
+              <option value="bbr">bbr</option>
+              <option value="cubic">cubic</option>
+              <option value="new_reno">new_reno</option>
+            </select>
+          </label>
+          <label>ALPN (逗号分隔)
+            <input type="text" id="f-tuic-alpn" placeholder="h3" value="h3">
+          </label>
+          <label class="span-2">SNI
+            <input type="text" id="f-tuic-sni" placeholder="www.bing.com">
+          </label>
+        </div>
+
+        <!-- AnyTLS -->
+        <div id="section-anytls" class="proto-section form-grid hidden">
+          <label class="span-2">密码
+            <div class="input-with-btn">
+              <input type="text" id="f-anytls-pass" placeholder="留空自动生成">
+              <button type="button" class="btn btn-ghost btn-sm" data-gen="password" data-target="f-anytls-pass">随机</button>
+            </div>
+          </label>
+          <label class="span-2">SNI
+            <input type="text" id="f-anytls-sni" placeholder="www.bing.com">
+          </label>
+        </div>
+
+        <!-- Shadowsocks -->
+        <div id="section-shadowsocks" class="proto-section form-grid hidden">
+          <label class="span-2">加密方式 (method)
+            <select id="f-ss-method">
               <option value="2022-blake3-aes-256-gcm">2022-blake3-aes-256-gcm</option>
               <option value="2022-blake3-aes-128-gcm">2022-blake3-aes-128-gcm</option>
               <option value="2022-blake3-chacha20-poly1305">2022-blake3-chacha20-poly1305</option>
@@ -198,7 +337,57 @@
               <option value="chacha20-ietf-poly1305">chacha20-ietf-poly1305</option>
             </select>
           </label>
+          <label class="span-2">密码 (按加密方式自动合规长度)
+            <div class="input-with-btn">
+              <input type="text" id="f-ss-pass" placeholder="留空自动生成">
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-gen-ss">随机</button>
+            </div>
+          </label>
         </div>
+
+        <!-- VMess / VLESS / Trojan (WS / H2 / HTTPUpgrade / TCP) -->
+        <div id="section-stream" class="proto-section form-grid hidden">
+          <label class="span-2" id="f-stream-uuid-wrap">UUID
+            <div class="input-with-btn">
+              <input type="text" id="f-stream-uuid" placeholder="留空自动生成">
+              <button type="button" class="btn btn-ghost btn-sm" data-gen="uuid" data-target="f-stream-uuid">随机</button>
+            </div>
+          </label>
+          <label class="span-2 hidden" id="f-stream-pass-wrap">密码
+            <div class="input-with-btn">
+              <input type="text" id="f-stream-pass" placeholder="留空自动生成">
+              <button type="button" class="btn btn-ghost btn-sm" data-gen="password" data-target="f-stream-pass">随机</button>
+            </div>
+          </label>
+          <label id="f-stream-aid-wrap" class="hidden">AlterID (VMess)
+            <input type="number" id="f-stream-aid" min="0" value="0">
+          </label>
+          <label>传输协议
+            <select id="f-stream-network">
+              <option value="ws">ws (WebSocket)</option>
+              <option value="http">http (H2)</option>
+              <option value="httpupgrade">httpupgrade</option>
+              <option value="tcp">tcp</option>
+            </select>
+          </label>
+          <label>Host
+            <input type="text" id="f-stream-host" placeholder="example.com">
+          </label>
+          <label>Path
+            <input type="text" id="f-stream-path" placeholder="/ws">
+          </label>
+          <label class="switch-field">
+            <span>启用 TLS</span>
+            <span class="switch">
+              <input type="checkbox" id="f-stream-tls" checked>
+              <span class="slider"></span>
+            </span>
+          </label>
+          <label>SNI
+            <input type="text" id="f-stream-sni" placeholder="example.com">
+          </label>
+        </div>
+
         <div class="modal-actions">
           <button type="button" id="modal-cancel" class="btn btn-ghost">取消</button>
           <button type="submit" class="btn btn-primary">保存并校验</button>

@@ -1,10 +1,12 @@
 package web
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
+	"math/big"
 	"net/http"
 	"strconv"
 	"strings"
@@ -87,6 +89,8 @@ func (s *Server) routes() {
 	// Protected API endpoints
 	s.mux.HandleFunc("GET /api/status", s.requireAuth(s.handleStatus))
 	s.mux.HandleFunc("GET /api/protocols", s.requireAuth(s.handleProtocols))
+	s.mux.HandleFunc("GET /api/utils/gen", s.requireAuth(s.handleUtilsGen))
+	s.mux.HandleFunc("POST /api/utils/generate", s.requireAuth(s.handleUtilsGenerate))
 	s.mux.HandleFunc("GET /api/nodes", s.requireAuth(s.handleListNodes))
 	s.mux.HandleFunc("POST /api/nodes", s.requireAuth(s.handleCreateNode))
 	s.mux.HandleFunc("PUT /api/nodes/{id}", s.requireAuth(s.handleUpdateNode))
@@ -221,14 +225,111 @@ func (s *Server) handleListNodes(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+type nodeSaveRequest struct {
+	protocol.Spec
+	Enabled    *bool    `json:"enabled"`
+	QuotaBytes *int64   `json:"quota_bytes"`
+	QuotaGB    *float64 `json:"quota_gb"`
+	ExpireAt   *int64   `json:"expire_at"`
+	ResetDay   *int     `json:"reset_day"`
+	FlowRaw    *string  `json:"-"`
+}
+
+func decodeNodeSaveRequest(body io.Reader) (*nodeSaveRequest, error) {
+	rawBytes, err := io.ReadAll(io.LimitReader(body, 64*1024))
+	if err != nil {
+		return nil, err
+	}
+	var req nodeSaveRequest
+	if err := json.Unmarshal(rawBytes, &req); err != nil {
+		return nil, err
+	}
+	// Detect explicit empty flow so user can clear flow on VLESS-REALITY.
+	var rawMap map[string]json.RawMessage
+	if err := json.Unmarshal(rawBytes, &rawMap); err == nil {
+		if rawFlow, ok := rawMap["flow"]; ok {
+			var fv string
+			if err := json.Unmarshal(rawFlow, &fv); err == nil && fv == "" {
+				req.Spec.Flow = "none"
+			}
+		}
+	}
+	return &req, nil
+}
+
+func (s *Server) saveNodeWithExtras(req *nodeSaveRequest, id string, defaultEnabled bool) (*protocol.Spec, error) {
+	spec := &req.Spec
+	spec.ID = id
+	enabled := defaultEnabled
+	if req.Enabled != nil {
+		enabled = *req.Enabled
+	}
+	var saved *protocol.Spec
+	var err error
+	if sba, ok := s.core.(interface {
+		SaveNodeWithState(spec *protocol.Spec, enabled bool) (*protocol.Spec, error)
+	}); ok {
+		saved, err = sba.SaveNodeWithState(spec, enabled)
+	} else {
+		saved, err = s.core.SaveNode(spec)
+		if err == nil && !enabled {
+			_ = s.core.SetNodeEnabled(saved.ID, false)
+			saved.Enabled = false
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	// Persist client-side fingerprint metadata without polluting sing-box JSON.
+	if spec.Fingerprint != "" || saved.Protocol == protocol.ProtoVLESSReality {
+		fp := spec.Fingerprint
+		if fp == "" {
+			fp = saved.Fingerprint
+		}
+		if fp != "" {
+			_ = s.traffic.Store().SetFingerprint(saved.Tag, fp, time.Now())
+		}
+	}
+
+	// Sync quota / expire / reset_day if provided.
+	if req.QuotaBytes != nil || req.QuotaGB != nil || req.ExpireAt != nil || req.ResetDay != nil {
+		existing := s.traffic.Store().Get(saved.Tag)
+		quotaBytes := existing.QuotaBytes
+		if req.QuotaBytes != nil {
+			quotaBytes = *req.QuotaBytes
+		} else if req.QuotaGB != nil {
+			if *req.QuotaGB > 0 {
+				quotaBytes = int64(*req.QuotaGB * 1024 * 1024 * 1024)
+			} else {
+				quotaBytes = 0
+			}
+		}
+		expireAt := existing.ExpireAt
+		if req.ExpireAt != nil {
+			expireAt = *req.ExpireAt
+		}
+		resetDay := existing.ResetDay
+		if req.ResetDay != nil {
+			resetDay = *req.ResetDay
+		}
+		if _, err := s.traffic.UpdateQuota(saved.ID, saved.Tag, quotaBytes, expireAt, resetDay); err != nil {
+			return nil, err
+		}
+		if updated, err := s.core.GetNode(saved.ID); err == nil && updated != nil {
+			saved = updated
+		}
+	}
+	return saved, nil
+}
+
 func (s *Server) handleCreateNode(w http.ResponseWriter, r *http.Request) {
-	var spec protocol.Spec
-	if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&spec); err != nil {
+	req, err := decodeNodeSaveRequest(r.Body)
+	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json: " + err.Error()})
 		return
 	}
-	spec.ID = "" // Force fresh filename generation on create
-	saved, err := s.core.SaveNode(&spec)
+	saved, err := s.saveNodeWithExtras(req, "", true)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -239,13 +340,16 @@ func (s *Server) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	var spec protocol.Spec
-	if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&spec); err != nil {
+	req, err := decodeNodeSaveRequest(r.Body)
+	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json: " + err.Error()})
 		return
 	}
-	spec.ID = id
-	saved, err := s.core.SaveNode(&spec)
+	defaultEnabled := true
+	if existing, err := s.core.GetNode(id); err == nil && existing != nil {
+		defaultEnabled = existing.Enabled
+	}
+	saved, err := s.saveNodeWithExtras(req, id, defaultEnabled)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -395,6 +499,17 @@ func (s *Server) handleToggleNode(w http.ResponseWriter, r *http.Request) {
 	if req.Enabled != nil {
 		target = *req.Enabled
 	}
+	if target {
+		rec := s.traffic.Store().Get(node.Tag)
+		if rec.ExpireAt > 0 && time.Now().Unix() >= rec.ExpireAt {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "节点已到期，请先修改到期时间或清零到期后再启用"})
+			return
+		}
+		if rec.QuotaBytes > 0 && (rec.Upload+rec.Download) >= rec.QuotaBytes {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "节点流量已超额，请先重置流量或调大配额后再启用"})
+			return
+		}
+	}
 	if err := s.core.SetNodeEnabled(node.ID, target); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -408,6 +523,81 @@ func (s *Server) handleToggleNode(w http.ResponseWriter, r *http.Request) {
 	}
 	s.enrichNode(node, s.serverHost(r))
 	writeJSON(w, http.StatusOK, node)
+}
+
+func (s *Server) handleUtilsGen(w http.ResponseWriter, r *http.Request) {
+	typ := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("type")))
+	method := strings.TrimSpace(r.URL.Query().Get("method"))
+	s.writeGeneratedValue(w, typ, method)
+}
+
+func (s *Server) handleUtilsGenerate(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Type   string `json:"type"`
+		Method string `json:"method"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	s.writeGeneratedValue(w, strings.ToLower(strings.TrimSpace(req.Type)), strings.TrimSpace(req.Method))
+}
+
+func (s *Server) writeGeneratedValue(w http.ResponseWriter, typ, method string) {
+	switch typ {
+	case "uuid":
+		v := protocol.NewUUID()
+		writeJSON(w, http.StatusOK, map[string]any{"type": typ, "value": v, "uuid": v})
+	case "password":
+		var v string
+		if method != "" {
+			v = protocol.GenerateSSPassword(method)
+		} else {
+			v = protocol.NewUUID()
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"type": typ, "value": v, "password": v})
+	case "ss2022":
+		if method == "" {
+			method = "2022-blake3-aes-256-gcm"
+		}
+		v := protocol.GenerateSSPassword(method)
+		writeJSON(w, http.StatusOK, map[string]any{"type": typ, "method": method, "value": v, "password": v})
+	case "reality":
+		priv, pub, err := protocol.GenerateRealityKeypair()
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"type": typ, "private_key": priv, "public_key": pub})
+	case "shortid", "short_id":
+		v := protocol.RandomHex(8)
+		writeJSON(w, http.StatusOK, map[string]any{"type": "shortid", "value": v, "short_id": v})
+	case "port":
+		p := s.pickUnusedPort()
+		writeJSON(w, http.StatusOK, map[string]any{"type": typ, "value": p, "port": p})
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unsupported type: use uuid | password | ss2022 | reality | shortid | port"})
+	}
+}
+
+func (s *Server) pickUnusedPort() int {
+	used := make(map[int]bool)
+	if nodes, err := s.core.ListNodes(); err == nil {
+		for _, n := range nodes {
+			used[n.Port] = true
+		}
+	}
+	for i := 0; i < 64; i++ {
+		n, err := rand.Int(rand.Reader, big.NewInt(50000))
+		if err != nil {
+			break
+		}
+		p := 10000 + int(n.Int64())
+		if !used[p] {
+			return p
+		}
+	}
+	return 44300
 }
 
 func (s *Server) findNode(name string) (*protocol.Spec, error) {
@@ -431,8 +621,11 @@ func (s *Server) findNode(name string) (*protocol.Spec, error) {
 }
 
 func (s *Server) enrichNode(n *protocol.Spec, host string) {
-	n.ShareURL = protocol.ShareURL(n, host)
 	rec := s.traffic.Store().Get(n.Tag)
+	if rec.Fingerprint != "" {
+		n.Fingerprint = rec.Fingerprint
+	}
+	n.ShareURL = protocol.ShareURL(n, host)
 	n.Upload = rec.Upload
 	n.Download = rec.Download
 	n.Total = rec.Upload + rec.Download
