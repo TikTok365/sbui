@@ -258,7 +258,92 @@ tr:last-child td { border-bottom: none; }
 .modal-head h3 { margin: 0; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
-.share-text { min-height: 110px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.84rem; }
+.share-text { min-height: 92px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.82rem; }
+
+/* Offline QR Code */
+.modal-share { max-width: 520px; }
+.qr-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.qr-frame {
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+  width: 248px;
+  height: 248px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
+}
+.qr-frame img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+.qr-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.qr-ecc-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 0.82rem;
+}
+.qr-ecc-label select {
+  display: inline-block;
+  width: auto;
+  margin-top: 0;
+  padding: 5px 8px;
+  font-size: 0.82rem;
+}
+
+/* Status badges & Traffic progress bar */
+.status-pill {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+.pill-on { background: rgba(22, 163, 74, 0.15); color: #16a34a; }
+.pill-off { background: rgba(100, 116, 139, 0.2); color: var(--muted); }
+.pill-quota { background: rgba(220, 38, 38, 0.15); color: #dc2626; }
+
+.traffic-cell { min-width: 150px; }
+.traffic-meta { font-size: 0.78rem; color: var(--muted); margin-bottom: 4px; }
+.progress-track {
+  width: 140px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.progress-fill { height: 100%; border-radius: 999px; transition: width 0.2s ease; }
+.prog-ok { background: #16a34a; }
+.prog-warn { background: #d97706; }
+.prog-danger { background: #dc2626; }
+
+.quota-summary {
+  background: var(--surface-2);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  font-size: 0.85rem;
+}
 
 /* Toast */
 .toast {

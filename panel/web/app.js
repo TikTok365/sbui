@@ -6,7 +6,28 @@
     currentSub: "uri",
     logSource: null,
     logPaused: false,
+    shareNode: null,
   };
+
+  function formatBytes(bytes) {
+    const n = Number(bytes) || 0;
+    if (n <= 0) return "0 B";
+    const units = ["B", "KB", "MB", "GB", "TB"];
+    let i = 0;
+    let v = n;
+    while (v >= 1024 && i < units.length - 1) {
+      v /= 1024;
+      i++;
+    }
+    return `${v >= 100 || i === 0 ? v.toFixed(0) : v.toFixed(2)} ${units[i]}`;
+  }
+
+  function toLocalInput(unixSec) {
+    if (!unixSec) return "";
+    const d = new Date(unixSec * 1000);
+    const pad = (x) => String(x).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
 
   function api(path, opts = {}) {
     return fetch(path, {
@@ -80,6 +101,7 @@
       ? `${d.sys.mem_used_mb} / ${d.sys.mem_total_mb} MB (${d.sys.mem_percent.toFixed(0)}%)`
       : `Panel ${d.sys?.panel_mem_mb?.toFixed(1) || 0} MB`;
 
+    const tr = d.traffic || {};
     $("stats-grid").innerHTML = `
       <div class="stat-card">
         <div class="stat-label">sing-box 状态</div>
@@ -87,7 +109,7 @@
       </div>
       <div class="stat-card">
         <div class="stat-label">节点数量</div>
-        <div class="stat-value">${d.node_count}</div>
+        <div class="stat-value">${d.node_count} <span class="muted" style="font-size:0.82rem">(启用 ${d.enabled_count ?? d.node_count})</span></div>
       </div>
       <div class="stat-card">
         <div class="stat-label">内存占用</div>
@@ -97,12 +119,29 @@
         <div class="stat-label">公网 IP</div>
         <div class="stat-value" style="font-size:1.05rem">${d.sys?.public_ip || "-"}</div>
       </div>
+      <div class="stat-card">
+        <div class="stat-label">总上行</div>
+        <div class="stat-value" style="font-size:1.1rem">${formatBytes(tr.total_upload)}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">总下行</div>
+        <div class="stat-value" style="font-size:1.1rem">${formatBytes(tr.total_download)}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">总流量</div>
+        <div class="stat-value" style="font-size:1.1rem">${formatBytes(tr.total_bytes)}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">超额 / 停用</div>
+        <div class="stat-value ${(tr.quota_disabled || d.disabled_count) ? "badge-bad" : ""}">${tr.quota_disabled || 0} / ${d.disabled_count || 0}</div>
+      </div>
     `;
     $("core-info").innerHTML = `
       <div class="kv-item"><span>内核版本</span>${d.core?.version || "-"}</div>
       <div class="kv-item"><span>系统平台</span>${d.sys?.os}/${d.sys?.arch} (${d.sys?.num_cpu} vCPU)</div>
       <div class="kv-item"><span>运行时长</span>${formatUptime(d.sys?.uptime_sec)}</div>
       <div class="kv-item"><span>Caddy</span>${d.sys?.caddy_running ? "运行中" : "未运行"}</div>
+      <div class="kv-item"><span>流量采集</span>${d.clash_api_enabled ? "Clash API 已启用" : "未启用 (平滑降级)"}</div>
       <div class="kv-item"><span>配置目录</span>${d.conf_dir || "-"}</div>
       <div class="kv-item"><span>运行模式</span>${d.mock_mode ? "Mock 测试模式" : "生产模式"}</div>
     `;
@@ -116,27 +155,51 @@
     state.nodes = d.nodes || [];
     const tbody = $("nodes-tbody");
     if (state.nodes.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:24px;">暂无节点，点击右上角「+ 添加节点」创建</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:24px;">暂无节点，点击右上角「+ 添加节点」创建</td></tr>`;
       return;
     }
     tbody.innerHTML = state.nodes
-      .map(
-        (n) => `
+      .map((n) => {
+        const enabled = n.enabled !== false;
+        const pill = n.disabled_by_quota
+          ? `<span class="status-pill pill-quota">超额停用</span>`
+          : enabled
+          ? `<span class="status-pill pill-on">启用中</span>`
+          : `<span class="status-pill pill-off">已停用</span>`;
+        const used = (Number(n.upload) || 0) + (Number(n.download) || 0);
+        const quota = Number(n.quota_bytes) || 0;
+        let progHtml = "";
+        if (quota > 0) {
+          const pct = Math.min(100, Math.round((used / quota) * 100));
+          const cls = used >= quota ? "prog-danger" : pct >= 80 ? "prog-warn" : "prog-ok";
+          progHtml = `<div class="progress-track"><div class="progress-fill ${cls}" style="width:${pct}%"></div></div>`;
+        }
+        const expireText = n.expire_at
+          ? ` · 到期 ${new Date(n.expire_at * 1000).toLocaleDateString()}`
+          : "";
+        return `
       <tr>
         <td><strong>${escapeHtml(n.tag)}</strong><div class="muted">${escapeHtml(n.id)}</div></td>
         <td>${escapeHtml(n.protocol)}</td>
-        <td>${escapeHtml(n.listen || "::")}</td>
+        <td>${pill}</td>
         <td>${n.port}</td>
+        <td class="traffic-cell">
+          <div class="traffic-meta">↑${formatBytes(n.upload)} ↓${formatBytes(n.download)}${quota > 0 ? ` / ${formatBytes(quota)}` : ""}${escapeHtml(expireText)}</div>
+          ${progHtml}
+        </td>
         <td>${escapeHtml(n.host || n.sni || "-")}</td>
         <td>
           <div class="row-actions">
-            <button class="btn btn-ghost btn-sm" data-action="share" data-id="${escapeAttr(n.id)}">链接</button>
+            <button class="btn btn-ghost btn-sm" data-action="share" data-id="${escapeAttr(n.id)}">二维码</button>
+            <button class="btn btn-ghost btn-sm" data-action="quota" data-id="${escapeAttr(n.id)}">配额</button>
+            <button class="btn btn-ghost btn-sm" data-action="reset" data-id="${escapeAttr(n.id)}">重置</button>
+            <button class="btn btn-ghost btn-sm" data-action="toggle" data-id="${escapeAttr(n.id)}">${enabled ? "停用" : "启用"}</button>
             <button class="btn btn-ghost btn-sm" data-action="edit" data-id="${escapeAttr(n.id)}">编辑</button>
             <button class="btn btn-danger btn-sm" data-action="del" data-id="${escapeAttr(n.id)}">删除</button>
           </div>
         </td>
-      </tr>`
-      )
+      </tr>`;
+      })
       .join("");
   }
 
@@ -250,6 +313,18 @@
     await navigator.clipboard.writeText($("sub-preview").textContent);
     toast("订阅内容已复制");
   });
+  $("btn-sub-qr").addEventListener("click", () => {
+    const host = $("sub-host").value.trim();
+    const qs = host ? `?host=${encodeURIComponent(host)}` : "";
+    const subUrl = new URL(`api/sub/${state.currentSub}${qs}`, window.location.href).href;
+    state.shareNode = null;
+    state.shareText = subUrl;
+    $("share-title").textContent = `订阅链接二维码 (${state.currentSub})`;
+    $("share-text").value = subUrl;
+    const ecc = $("qr-ecc").value || "L";
+    $("qr-img").src = `api/qr?text=${encodeURIComponent(subUrl)}&ecc=${encodeURIComponent(ecc)}&_t=${Date.now()}`;
+    $("share-modal").classList.remove("hidden");
+  });
   $("btn-dl-sub").addEventListener("click", () => {
     const ext = state.currentSub === "singbox" ? "json" : state.currentSub === "clash" ? "yaml" : "txt";
     const blob = new Blob([$("sub-preview").textContent], { type: "text/plain;charset=utf-8" });
@@ -263,10 +338,113 @@
   $("btn-refresh-nodes").addEventListener("click", loadNodes);
   $("modal-close").addEventListener("click", () => $("node-modal").classList.add("hidden"));
   $("modal-cancel").addEventListener("click", () => $("node-modal").classList.add("hidden"));
+  function currentQRURL(node) {
+    const ecc = $("qr-ecc").value || "L";
+    if (!node) {
+      const txt = state.shareText || $("share-text").value || "";
+      return `api/qr?text=${encodeURIComponent(txt)}&ecc=${encodeURIComponent(ecc)}&_t=${Date.now()}`;
+    }
+    return `api/nodes/${encodeURIComponent(node.id)}/qr?ecc=${encodeURIComponent(ecc)}&_t=${Date.now()}`;
+  }
+
+  function openShareModal(node) {
+    state.shareNode = node;
+    state.shareText = node.share_url || "";
+    $("share-title").textContent = `节点分享与二维码 — ${node.tag}`;
+    $("share-text").value = node.share_url || "";
+    $("qr-img").src = currentQRURL(node);
+    $("share-modal").classList.remove("hidden");
+  }
+
+  function openQuotaModal(node) {
+    $("quota-node-id").value = node.id;
+    $("quota-title").textContent = `流量配额 — ${node.tag}`;
+    $("quota-summary").textContent = `当前已用: ↑ ${formatBytes(node.upload)} / ↓ ${formatBytes(node.download)} / 合计 ${formatBytes((node.upload || 0) + (node.download || 0))}`;
+    $("quota-gb").value = node.quota_bytes ? (node.quota_bytes / (1024 * 1024 * 1024)).toFixed(2) : "0";
+    $("quota-expire").value = toLocalInput(node.expire_at);
+    $("quota-reset-day").value = node.reset_day || 0;
+    $("quota-modal").classList.remove("hidden");
+  }
+
   $("share-close").addEventListener("click", () => $("share-modal").classList.add("hidden"));
+  $("qr-ecc").addEventListener("change", () => {
+    $("qr-img").src = currentQRURL(state.shareNode);
+  });
+  $("qr-dl-svg").addEventListener("click", async () => {
+    const res = await api(currentQRURL(state.shareNode));
+    if (!res.ok) return toast("二维码下载失败");
+    const svgText = await res.text();
+    const blob = new Blob([svgText], { type: "image/svg+xml;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${state.shareNode ? state.shareNode.tag : "sbui-sub"}.svg`;
+    a.click();
+  });
+  $("qr-dl-png").addEventListener("click", async () => {
+    const res = await api(currentQRURL(state.shareNode));
+    if (!res.ok) return toast("二维码下载失败");
+    const svgText = await res.text();
+    const svgBlob = new Blob([svgText], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(svgBlob);
+    const img = new Image();
+    img.onload = () => {
+      const size = 512;
+      const canvas = document.createElement("canvas");
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, size, size);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(img, 0, 0, size, size);
+      URL.revokeObjectURL(url);
+      canvas.toBlob((pngBlob) => {
+        if (!pngBlob) return toast("PNG 转换失败");
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(pngBlob);
+        a.download = `${state.shareNode ? state.shareNode.tag : "sbui-sub"}.png`;
+        a.click();
+      }, "image/png");
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      toast("PNG 转换失败");
+    };
+    img.src = url;
+  });
   $("share-copy").addEventListener("click", async () => {
     await navigator.clipboard.writeText($("share-text").value);
     toast("分享链接已复制");
+  });
+
+  $("quota-close").addEventListener("click", () => $("quota-modal").classList.add("hidden"));
+  $("quota-cancel").addEventListener("click", () => $("quota-modal").classList.add("hidden"));
+  $("quota-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const id = $("quota-node-id").value;
+    const gb = parseFloat($("quota-gb").value || "0");
+    const quotaBytes = gb > 0 ? Math.round(gb * 1024 * 1024 * 1024) : 0;
+    const expStr = $("quota-expire").value;
+    const expireAt = expStr ? Math.floor(new Date(expStr).getTime() / 1000) : 0;
+    const resetDay = parseInt($("quota-reset-day").value || "0", 10);
+    const res = await api(`api/nodes/${encodeURIComponent(id)}/quota`, {
+      method: "PUT",
+      body: JSON.stringify({ quota_bytes: quotaBytes, expire_at: expireAt, reset_day: resetDay }),
+    });
+    const d = await res.json();
+    if (!res.ok) return toast("保存配额失败: " + (d.error || ""));
+    $("quota-modal").classList.add("hidden");
+    toast("配额设置已保存");
+    await Promise.all([loadNodes(), loadStatus()]);
+  });
+  $("quota-reset-btn").addEventListener("click", async () => {
+    const id = $("quota-node-id").value;
+    if (!id || !confirm("确定清零该节点的流量计数吗？")) return;
+    const res = await api(`api/nodes/${encodeURIComponent(id)}/traffic/reset`, { method: "POST" });
+    if (!res.ok) return toast("重置失败");
+    $("quota-modal").classList.add("hidden");
+    toast("流量已清零");
+    await Promise.all([loadNodes(), loadStatus()]);
   });
 
   $("node-form").addEventListener("submit", async (e) => {
@@ -304,8 +482,30 @@
     const node = state.nodes.find((n) => n.id === id);
     if (!node) return;
     if (btn.dataset.action === "share") {
-      $("share-text").value = node.share_url || "";
-      $("share-modal").classList.remove("hidden");
+      openShareModal(node);
+    } else if (btn.dataset.action === "quota") {
+      openQuotaModal(node);
+    } else if (btn.dataset.action === "reset") {
+      if (!confirm(`确定重置节点 ${node.tag} 的流量统计吗？`)) return;
+      const res = await api(`api/nodes/${encodeURIComponent(id)}/traffic/reset`, { method: "POST" });
+      if (res.ok) {
+        toast("流量已重置");
+        await Promise.all([loadNodes(), loadStatus()]);
+      } else {
+        toast("重置失败");
+      }
+    } else if (btn.dataset.action === "toggle") {
+      const target = node.enabled === false;
+      const res = await api(`api/nodes/${encodeURIComponent(id)}/toggle`, {
+        method: "POST",
+        body: JSON.stringify({ enabled: target }),
+      });
+      if (res.ok) {
+        toast(target ? "节点已启用" : "节点已停用");
+        await Promise.all([loadNodes(), loadStatus()]);
+      } else {
+        toast("切换状态失败");
+      }
     } else if (btn.dataset.action === "edit") {
       openNodeModal(node);
     } else if (btn.dataset.action === "del") {

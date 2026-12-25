@@ -792,6 +792,41 @@ main() {
         load log.sh
         log_set "$@"
         ;;
+    clash-api)
+        local sub="${1:-enable}" port="${2:-9090}"
+        ensure_base_config
+        if [[ $sub == "disable" ]]; then
+            local tmp
+            tmp=$(mktemp)
+            jq 'del(.experimental.clash_api)' "$is_config_json" >"$tmp" && mv -f "$tmp" "$is_config_json"
+            if [[ -f "${is_panel_cfg:-/etc/sing-box/panel/config.json}" ]]; then
+                local pcfg="${is_panel_cfg:-/etc/sing-box/panel/config.json}"
+                tmp=$(mktemp)
+                jq 'del(.clash_api_url, .clash_api_secret)' "$pcfg" >"$tmp" && mv -f "$tmp" "$pcfg"
+            fi
+            manage restart &>/dev/null || true
+            manage restart panel &>/dev/null || true
+            msg "$(_green "已关闭 Clash API (面板自动平滑降级).")"
+        else
+            local secret
+            secret=$(get_rand_hex 16)
+            local tmp
+            tmp=$(mktemp)
+            jq --arg addr "127.0.0.1:${port}" --arg sec "$secret" \
+                '.experimental.clash_api = {external_controller: $addr, secret: $sec}' \
+                "$is_config_json" >"$tmp" && mv -f "$tmp" "$is_config_json"
+            if [[ -f "${is_panel_cfg:-/etc/sing-box/panel/config.json}" ]]; then
+                local pcfg="${is_panel_cfg:-/etc/sing-box/panel/config.json}"
+                tmp=$(mktemp)
+                jq --arg url "http://127.0.0.1:${port}" --arg sec "$secret" \
+                    '.clash_api_url = $url | .clash_api_secret = $sec' \
+                    "$pcfg" >"$tmp" && mv -f "$tmp" "$pcfg"
+            fi
+            manage restart &>/dev/null || true
+            manage restart panel &>/dev/null || true
+            msg "$(_green "已启用本地 Clash API (仅监听 127.0.0.1:${port}, 随机 secret 已同步至面板配置).")"
+        fi
+        ;;
     bbr)
         load bbr.sh
         _try_enable_bbr

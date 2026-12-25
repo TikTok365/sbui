@@ -85,8 +85,9 @@
               <tr>
                 <th>标签 / 文件</th>
                 <th>协议</th>
-                <th>监听</th>
+                <th>状态</th>
                 <th>端口</th>
+                <th>流量 / 配额</th>
                 <th>SNI / 域名</th>
                 <th>操作</th>
               </tr>
@@ -103,6 +104,7 @@
           <div class="actions">
             <input type="text" id="sub-host" class="input-inline" placeholder="覆盖服务器地址 (可选)">
             <button id="btn-copy-sub" class="btn btn-primary">复制当前内容</button>
+            <button id="btn-sub-qr" class="btn btn-ghost">订阅二维码</button>
             <button id="btn-dl-sub" class="btn btn-ghost">下载文件</button>
           </div>
         </div>
@@ -205,17 +207,60 @@
     </div>
   </div>
 
-  <!-- Share URL Modal -->
+  <!-- Share URL & Offline QR Modal -->
   <div id="share-modal" class="modal hidden">
-    <div class="modal-card">
+    <div class="modal-card modal-share">
       <div class="modal-head">
-        <h3>节点分享链接</h3>
+        <h3 id="share-title">节点分享与二维码</h3>
         <button id="share-close" class="btn btn-ghost btn-sm">✕</button>
+      </div>
+      <div class="qr-box">
+        <div class="qr-frame" id="qr-container">
+          <img id="qr-img" alt="节点二维码" />
+        </div>
+        <div class="qr-controls">
+          <label class="qr-ecc-label">纠错等级
+            <select id="qr-ecc">
+              <option value="L">L (7%，容量最大)</option>
+              <option value="M">M (15%，更抗遮挡)</option>
+            </select>
+          </label>
+          <button type="button" id="qr-dl-svg" class="btn btn-ghost btn-sm">下载 SVG</button>
+          <button type="button" id="qr-dl-png" class="btn btn-ghost btn-sm">下载 PNG</button>
+        </div>
       </div>
       <textarea id="share-text" class="share-text" readonly></textarea>
       <div class="modal-actions">
         <button id="share-copy" class="btn btn-primary">复制链接</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Quota Modal -->
+  <div id="quota-modal" class="modal hidden">
+    <div class="modal-card" style="max-width:460px;">
+      <div class="modal-head">
+        <h3 id="quota-title">流量配额设置</h3>
+        <button id="quota-close" class="btn btn-ghost btn-sm">✕</button>
+      </div>
+      <form id="quota-form">
+        <input type="hidden" id="quota-node-id">
+        <div class="quota-summary" id="quota-summary"></div>
+        <label>流量配额 (GB，0 表示不限)
+          <input type="number" id="quota-gb" min="0" step="0.01" placeholder="例如 100">
+        </label>
+        <label>到期时间 (留空表示永不过期)
+          <input type="datetime-local" id="quota-expire">
+        </label>
+        <label>每月自动重置日 (0=关闭，1-28)
+          <input type="number" id="quota-reset-day" min="0" max="28" step="1" value="0">
+        </label>
+        <div class="modal-actions">
+          <button type="button" id="quota-reset-btn" class="btn btn-danger">清零流量</button>
+          <button type="button" id="quota-cancel" class="btn btn-ghost">取消</button>
+          <button type="submit" class="btn btn-primary">保存配额</button>
+        </div>
+      </form>
     </div>
   </div>
 

@@ -61,32 +61,37 @@ func (a *SingBoxAdapter) Status() Status {
 	return st
 }
 
-// ListNodes reads all *.json files in ConfDir (shared with CLI `sb`).
+// ListNodes reads all *.json files in ConfDir (enabled) and ConfDir/.disabled (disabled).
 func (a *SingBoxAdapter) ListNodes() ([]*protocol.Spec, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if err := os.MkdirAll(a.cfg.ConfDir, 0o755); err != nil {
 		return nil, err
 	}
-	entries, err := os.ReadDir(a.cfg.ConfDir)
-	if err != nil {
-		return nil, err
-	}
 	var nodes []*protocol.Spec
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(a.cfg.ConfDir, e.Name()))
+	appendFrom := func(dir string, enabled bool) {
+		entries, err := os.ReadDir(dir)
 		if err != nil {
-			continue
+			return
 		}
-		spec, err := protocol.ParseInboundJSON(e.Name(), data)
-		if err != nil {
-			continue
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+				continue
+			}
+			data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+			if err != nil {
+				continue
+			}
+			spec, err := protocol.ParseInboundJSON(e.Name(), data)
+			if err != nil {
+				continue
+			}
+			spec.Enabled = enabled
+			nodes = append(nodes, spec)
 		}
-		nodes = append(nodes, spec)
 	}
+	appendFrom(a.cfg.ConfDir, true)
+	appendFrom(a.disabledDir(), false)
 	sort.Slice(nodes, func(i, j int) bool {
 		if nodes[i].Port != nodes[j].Port {
 			return nodes[i].Port < nodes[j].Port
@@ -96,7 +101,7 @@ func (a *SingBoxAdapter) ListNodes() ([]*protocol.Spec, error) {
 	return nodes, nil
 }
 
-// GetNode reads a single node by filename ID.
+// GetNode reads a single node by filename ID (checking enabled dir first, then .disabled).
 func (a *SingBoxAdapter) GetNode(id string) (*protocol.Spec, error) {
 	id, err := sanitizeID(id)
 	if err != nil {
@@ -104,11 +109,24 @@ func (a *SingBoxAdapter) GetNode(id string) (*protocol.Spec, error) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	data, err := os.ReadFile(filepath.Join(a.cfg.ConfDir, id))
+	if data, err := os.ReadFile(filepath.Join(a.cfg.ConfDir, id)); err == nil {
+		spec, err := protocol.ParseInboundJSON(id, data)
+		if err != nil {
+			return nil, err
+		}
+		spec.Enabled = true
+		return spec, nil
+	}
+	data, err := os.ReadFile(filepath.Join(a.disabledDir(), id))
 	if err != nil {
 		return nil, err
 	}
-	return protocol.ParseInboundJSON(id, data)
+	spec, err := protocol.ParseInboundJSON(id, data)
+	if err != nil {
+		return nil, err
+	}
+	spec.Enabled = false
+	return spec, nil
 }
 
 // SaveNode stages changes in a temp directory, validates with `sing-box check`,
@@ -174,11 +192,12 @@ func (a *SingBoxAdapter) SaveNode(spec *protocol.Spec) (*protocol.Spec, error) {
 	}
 
 	// Best-effort restart after successful save.
+	spec.Enabled = true
 	_ = a.restartLocked()
 	return spec, nil
 }
 
-// DeleteNode removes a node file after verifying ID safety.
+// DeleteNode removes a node file (enabled or disabled) after verifying ID safety.
 func (a *SingBoxAdapter) DeleteNode(id string) error {
 	id, err := sanitizeID(id)
 	if err != nil {
@@ -187,11 +206,68 @@ func (a *SingBoxAdapter) DeleteNode(id string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	target := filepath.Join(a.cfg.ConfDir, id)
-	if err := os.Remove(target); err != nil {
+	if err := os.Remove(target); err == nil {
+		_ = a.restartLocked()
+		return nil
+	} else if !os.IsNotExist(err) {
 		return err
+	}
+	// Fall back to disabled directory.
+	disabledTarget := filepath.Join(a.disabledDir(), id)
+	if err := os.Remove(disabledTarget); err != nil {
+		return err
+	}
+	return nil
+}
+
+// SetNodeEnabled moves a node JSON between ConfDir and ConfDir/.disabled without deleting it,
+// validates the resulting live config, rolls back on validation failure, and restarts sing-box.
+func (a *SingBoxAdapter) SetNodeEnabled(id string, enabled bool) error {
+	id, err := sanitizeID(id)
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	activePath := filepath.Join(a.cfg.ConfDir, id)
+	disabledPath := filepath.Join(a.disabledDir(), id)
+
+	var src, dst string
+	if enabled {
+		if _, err := os.Stat(activePath); err == nil {
+			return nil // already enabled
+		}
+		if _, err := os.Stat(disabledPath); err != nil {
+			return fmt.Errorf("node not found: %s", id)
+		}
+		src, dst = disabledPath, activePath
+	} else {
+		if _, err := os.Stat(disabledPath); err == nil {
+			return nil // already disabled
+		}
+		if _, err := os.Stat(activePath); err != nil {
+			return fmt.Errorf("node not found: %s", id)
+		}
+		if err := os.MkdirAll(a.disabledDir(), 0o755); err != nil {
+			return err
+		}
+		src, dst = activePath, disabledPath
+	}
+
+	if err := os.Rename(src, dst); err != nil {
+		return err
+	}
+	if err := a.validateDir(a.cfg.ConfDir); err != nil {
+		_ = os.Rename(dst, src) // rollback
+		return fmt.Errorf("config validation failed after toggle: %w", err)
 	}
 	_ = a.restartLocked()
 	return nil
+}
+
+func (a *SingBoxAdapter) disabledDir() string {
+	return filepath.Join(a.cfg.ConfDir, ".disabled")
 }
 
 // Validate runs `sing-box check` against the live ConfDir.

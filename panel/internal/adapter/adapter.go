@@ -18,6 +18,7 @@ type CoreAdapter interface {
 	GetNode(id string) (*protocol.Spec, error)
 	SaveNode(spec *protocol.Spec) (*protocol.Spec, error)
 	DeleteNode(id string) error
+	SetNodeEnabled(id string, enabled bool) error
 	Validate() error
 	Restart() error
 	TailLog(lines int) ([]string, error)

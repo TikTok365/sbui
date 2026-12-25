@@ -52,8 +52,16 @@ type Spec struct {
 	PublicKey  string `json:"public_key,omitempty"`
 	ShortID    string `json:"short_id,omitempty"`
 	CertPath   string `json:"cert_path,omitempty"`
-	KeyPath    string `json:"key_path,omitempty"`
-	ShareURL   string `json:"share_url,omitempty"`
+	KeyPath         string `json:"key_path,omitempty"`
+	ShareURL        string `json:"share_url,omitempty"`
+	Enabled         bool   `json:"enabled"`
+	Upload          int64  `json:"upload"`
+	Download        int64  `json:"download"`
+	Total           int64  `json:"total"`
+	QuotaBytes      int64  `json:"quota_bytes"`
+	ExpireAt        int64  `json:"expire_at,omitempty"`
+	ResetDay        int    `json:"reset_day,omitempty"`
+	DisabledByQuota bool   `json:"disabled_by_quota"`
 }
 
 // ListSupported returns metadata for all supported protocols.

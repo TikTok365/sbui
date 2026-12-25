@@ -14,8 +14,10 @@ import (
 	"sbui/panel/internal/auth"
 	"sbui/panel/internal/config"
 	"sbui/panel/internal/protocol"
+	"sbui/panel/internal/qr"
 	"sbui/panel/internal/subscription"
 	"sbui/panel/internal/sysinfo"
+	"sbui/panel/internal/traffic"
 	webassets "sbui/panel/web"
 )
 
@@ -24,6 +26,7 @@ type Server struct {
 	cfg     *config.Config
 	auth    *auth.Manager
 	core    adapter.CoreAdapter
+	traffic *traffic.Manager
 	sys     *sysinfo.Collector
 	mux     *http.ServeMux
 	base    string
@@ -31,11 +34,16 @@ type Server struct {
 }
 
 // NewServer creates a ready-to-serve HTTP handler mounted under cfg.BasePath.
-func NewServer(cfg *config.Config, authMgr *auth.Manager, core adapter.CoreAdapter, version string) *Server {
+func NewServer(cfg *config.Config, authMgr *auth.Manager, core adapter.CoreAdapter, trafficMgr *traffic.Manager, version string) *Server {
+	if trafficMgr == nil {
+		store, _ := traffic.NewStore("")
+		trafficMgr = traffic.NewManager(store, traffic.NoopCollector{}, core, 30*time.Second)
+	}
 	s := &Server{
 		cfg:     cfg,
 		auth:    authMgr,
 		core:    core,
+		traffic: trafficMgr,
 		sys:     sysinfo.NewCollector(cfg.PublicHost, cfg.MockMode),
 		mux:     http.NewServeMux(),
 		base:    config.NormalizeBasePath(cfg.BasePath),
@@ -83,6 +91,12 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/nodes", s.requireAuth(s.handleCreateNode))
 	s.mux.HandleFunc("PUT /api/nodes/{id}", s.requireAuth(s.handleUpdateNode))
 	s.mux.HandleFunc("DELETE /api/nodes/{id}", s.requireAuth(s.handleDeleteNode))
+	s.mux.HandleFunc("GET /api/nodes/{name}/qr", s.requireAuth(s.handleNodeQR))
+	s.mux.HandleFunc("GET /api/qr", s.requireAuth(s.handleGenericQR))
+	s.mux.HandleFunc("PUT /api/nodes/{name}/quota", s.requireAuth(s.handleUpdateQuota))
+	s.mux.HandleFunc("POST /api/nodes/{name}/traffic/reset", s.requireAuth(s.handleResetTraffic))
+	s.mux.HandleFunc("POST /api/nodes/{name}/traffic/add", s.requireAuth(s.handleAddTraffic))
+	s.mux.HandleFunc("POST /api/nodes/{name}/toggle", s.requireAuth(s.handleToggleNode))
 	s.mux.HandleFunc("POST /api/core/restart", s.requireAuth(s.handleRestartCore))
 	s.mux.HandleFunc("POST /api/core/validate", s.requireAuth(s.handleValidateCore))
 	s.mux.HandleFunc("GET /api/sub/{format}", s.requireAuth(s.handleSubscription))
@@ -158,13 +172,27 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	nodes, _ := s.core.ListNodes()
+	enabledCount := 0
+	disabledCount := 0
+	for _, n := range nodes {
+		if n.Enabled {
+			enabledCount++
+		} else {
+			disabledCount++
+		}
+	}
+	sum := s.traffic.Store().Summary()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"version":    s.version,
-		"core":       s.core.Status(),
-		"sys":        s.sys.Collect(),
-		"node_count": len(nodes),
-		"conf_dir":   s.cfg.ConfDir,
-		"mock_mode":  s.cfg.MockMode,
+		"version":           s.version,
+		"core":              s.core.Status(),
+		"sys":               s.sys.Collect(),
+		"node_count":        len(nodes),
+		"enabled_count":     enabledCount,
+		"disabled_count":    disabledCount,
+		"traffic":           sum,
+		"clash_api_enabled": strings.TrimSpace(s.cfg.ClashAPIURL) != "",
+		"conf_dir":          s.cfg.ConfDir,
+		"mock_mode":         s.cfg.MockMode,
 	})
 }
 
@@ -182,7 +210,7 @@ func (s *Server) handleListNodes(w http.ResponseWriter, r *http.Request) {
 	}
 	host := s.serverHost(r)
 	for _, n := range nodes {
-		n.ShareURL = protocol.ShareURL(n, host)
+		s.enrichNode(n, host)
 	}
 	if nodes == nil {
 		nodes = []*protocol.Spec{}
@@ -205,7 +233,7 @@ func (s *Server) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	saved.ShareURL = protocol.ShareURL(saved, s.serverHost(r))
+	s.enrichNode(saved, s.serverHost(r))
 	writeJSON(w, http.StatusCreated, saved)
 }
 
@@ -222,17 +250,196 @@ func (s *Server) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	saved.ShareURL = protocol.ShareURL(saved, s.serverHost(r))
+	s.enrichNode(saved, s.serverHost(r))
 	writeJSON(w, http.StatusOK, saved)
 }
 
 func (s *Server) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	existing, _ := s.findNode(id)
 	if err := s.core.DeleteNode(id); err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 		return
 	}
+	if existing != nil {
+		_ = s.traffic.Store().Delete(existing.Tag)
+	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleNodeQR(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	node, err := s.findNode(name)
+	if err != nil || node == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "node not found"})
+		return
+	}
+	shareURL := protocol.ShareURL(node, s.serverHost(r))
+	if shareURL == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "cannot build share URL for node"})
+		return
+	}
+	level := qr.ParseLevel(r.URL.Query().Get("ecc"))
+	svg, err := qr.EncodeSVG(shareURL, level, 4)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write([]byte(svg))
+}
+
+func (s *Server) handleGenericQR(w http.ResponseWriter, r *http.Request) {
+	text := r.URL.Query().Get("text")
+	if strings.TrimSpace(text) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing text query parameter"})
+		return
+	}
+	level := qr.ParseLevel(r.URL.Query().Get("ecc"))
+	svg, err := qr.EncodeSVG(text, level, 4)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write([]byte(svg))
+}
+
+func (s *Server) handleUpdateQuota(w http.ResponseWriter, r *http.Request) {
+	node, err := s.findNode(r.PathValue("name"))
+	if err != nil || node == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "node not found"})
+		return
+	}
+	var req struct {
+		QuotaBytes int64 `json:"quota_bytes"`
+		ExpireAt   int64 `json:"expire_at"`
+		ResetDay   int   `json:"reset_day"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json: " + err.Error()})
+		return
+	}
+	if _, err := s.traffic.UpdateQuota(node.ID, node.Tag, req.QuotaBytes, req.ExpireAt, req.ResetDay); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	updated, err := s.core.GetNode(node.ID)
+	if err == nil && updated != nil {
+		node = updated
+	}
+	s.enrichNode(node, s.serverHost(r))
+	writeJSON(w, http.StatusOK, node)
+}
+
+func (s *Server) handleResetTraffic(w http.ResponseWriter, r *http.Request) {
+	node, err := s.findNode(r.PathValue("name"))
+	if err != nil || node == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "node not found"})
+		return
+	}
+	if _, err := s.traffic.ResetTraffic(node.ID, node.Tag); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	updated, err := s.core.GetNode(node.ID)
+	if err == nil && updated != nil {
+		node = updated
+	}
+	s.enrichNode(node, s.serverHost(r))
+	writeJSON(w, http.StatusOK, node)
+}
+
+func (s *Server) handleAddTraffic(w http.ResponseWriter, r *http.Request) {
+	node, err := s.findNode(r.PathValue("name"))
+	if err != nil || node == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "node not found"})
+		return
+	}
+	var req struct {
+		Upload   int64 `json:"upload"`
+		Download int64 `json:"download"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json: " + err.Error()})
+		return
+	}
+	if _, err := s.traffic.InjectTraffic(node.ID, node.Tag, req.Upload, req.Download); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	updated, err := s.core.GetNode(node.ID)
+	if err == nil && updated != nil {
+		node = updated
+	}
+	s.enrichNode(node, s.serverHost(r))
+	writeJSON(w, http.StatusOK, node)
+}
+
+func (s *Server) handleToggleNode(w http.ResponseWriter, r *http.Request) {
+	node, err := s.findNode(r.PathValue("name"))
+	if err != nil || node == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "node not found"})
+		return
+	}
+	var req struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil && err != io.EOF {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	target := !node.Enabled
+	if req.Enabled != nil {
+		target = *req.Enabled
+	}
+	if err := s.core.SetNodeEnabled(node.ID, target); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if target {
+		_ = s.traffic.ClearQuotaFlag(node.Tag)
+	}
+	updated, err := s.core.GetNode(node.ID)
+	if err == nil && updated != nil {
+		node = updated
+	}
+	s.enrichNode(node, s.serverHost(r))
+	writeJSON(w, http.StatusOK, node)
+}
+
+func (s *Server) findNode(name string) (*protocol.Spec, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, fmt.Errorf("empty name")
+	}
+	if n, err := s.core.GetNode(name); err == nil && n != nil {
+		return n, nil
+	}
+	nodes, err := s.core.ListNodes()
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range nodes {
+		if n.ID == name || n.ID == name+".json" || n.Tag == name {
+			return n, nil
+		}
+	}
+	return nil, fmt.Errorf("node not found: %s", name)
+}
+
+func (s *Server) enrichNode(n *protocol.Spec, host string) {
+	n.ShareURL = protocol.ShareURL(n, host)
+	rec := s.traffic.Store().Get(n.Tag)
+	n.Upload = rec.Upload
+	n.Download = rec.Download
+	n.Total = rec.Upload + rec.Download
+	n.QuotaBytes = rec.QuotaBytes
+	n.ExpireAt = rec.ExpireAt
+	n.ResetDay = rec.ResetDay
+	n.DisabledByQuota = rec.DisabledByQuota
 }
 
 func (s *Server) handleRestartCore(w http.ResponseWriter, r *http.Request) {

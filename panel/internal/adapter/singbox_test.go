@@ -64,3 +64,49 @@ func TestSingBoxAdapterAtomicRollback(t *testing.T) {
 		t.Fatalf("expected error on path traversal id")
 	}
 }
+
+func TestSingBoxAdapterSetNodeEnabled(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &config.Config{
+		ConfDir:  dir,
+		TLSCert:  "/tmp/self.crt",
+		TLSKey:   "/tmp/self.key",
+		MockMode: true,
+	}
+	a := NewSingBoxAdapter(cfg)
+	spec, err := a.SaveNode(&protocol.Spec{Protocol: protocol.ProtoHysteria2, Port: 8444})
+	if err != nil {
+		t.Fatalf("SaveNode: %v", err)
+	}
+
+	// Disable moves file into .disabled/ without deleting it.
+	if err := a.SetNodeEnabled(spec.ID, false); err != nil {
+		t.Fatalf("disable: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".disabled", spec.ID)); err != nil {
+		t.Fatalf("expected file in .disabled: %v", err)
+	}
+	nodes, _ := a.ListNodes()
+	if len(nodes) != 1 || nodes[0].Enabled {
+		t.Fatalf("expected 1 disabled node, got %+v", nodes)
+	}
+
+	// Simulated check failure rolls back enable.
+	a.checkFn = func(confDir string) error { return errors.New("boom") }
+	if err := a.SetNodeEnabled(spec.ID, true); err == nil {
+		t.Fatal("expected rollback error")
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".disabled", spec.ID)); err != nil {
+		t.Fatalf("file should have rolled back to .disabled: %v", err)
+	}
+
+	// Clear error -> re-enable succeeds.
+	a.checkFn = nil
+	if err := a.SetNodeEnabled(spec.ID, true); err != nil {
+		t.Fatalf("enable: %v", err)
+	}
+	nodes, _ = a.ListNodes()
+	if len(nodes) != 1 || !nodes[0].Enabled {
+		t.Fatalf("expected 1 enabled node, got %+v", nodes)
+	}
+}

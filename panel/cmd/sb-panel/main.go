@@ -8,12 +8,14 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
 	"sbui/panel/internal/adapter"
 	"sbui/panel/internal/auth"
 	"sbui/panel/internal/config"
+	"sbui/panel/internal/traffic"
 	"sbui/panel/internal/web"
 )
 
@@ -129,7 +131,23 @@ func main() {
 
 	authMgr := auth.NewManager(cfg, *cfgPath)
 	core := adapter.NewSingBoxAdapter(cfg)
-	handler := web.NewServer(cfg, authMgr, core, version)
+
+	trafficPath := cfg.TrafficFile
+	if trafficPath == "" {
+		trafficPath = filepath.Join(filepath.Dir(*cfgPath), "traffic.json")
+	}
+	trafficStore, err := traffic.NewStore(trafficPath)
+	if err != nil {
+		log.Fatalf("load traffic store %s: %v", trafficPath, err)
+	}
+	var collector traffic.Collector = traffic.NoopCollector{}
+	if cfg.ClashAPIURL != "" {
+		collector = traffic.NewClashCollector(cfg.ClashAPIURL, cfg.ClashAPISecret)
+	}
+	interval := time.Duration(cfg.TrafficIntervalSec) * time.Second
+	trafficMgr := traffic.NewManager(trafficStore, collector, core, interval)
+
+	handler := web.NewServer(cfg, authMgr, core, trafficMgr, version)
 
 	addr := fmt.Sprintf("%s:%d", cfg.Bind, cfg.Port)
 	srv := &http.Server{
@@ -140,6 +158,8 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	go trafficMgr.Start(ctx)
 
 	go func() {
 		log.Printf("sb-panel %s listening on http://%s%s (conf=%s mock=%v)", version, addr, cfg.BasePath, cfg.ConfDir, cfg.MockMode)

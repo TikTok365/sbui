@@ -29,9 +29,13 @@ type Config struct {
 	LogFile       string `json:"log_file"`
 	TLSCert       string `json:"tls_cert"`
 	TLSKey        string `json:"tls_key"`
-	MockMode      bool   `json:"mock_mode"` // Skip executing sing-box check / systemctl when testing
-	PublicHost    string `json:"public_host,omitempty"`
-	SessionTTLSec int    `json:"session_ttl_sec,omitempty"`
+	MockMode              bool   `json:"mock_mode"` // Skip executing sing-box check / systemctl when testing
+	PublicHost            string `json:"public_host,omitempty"`
+	SessionTTLSec         int    `json:"session_ttl_sec,omitempty"`
+	TrafficFile           string `json:"traffic_file,omitempty"`
+	TrafficIntervalSec    int    `json:"traffic_interval_sec,omitempty"`
+	ClashAPIURL           string `json:"clash_api_url,omitempty"`
+	ClashAPISecret        string `json:"clash_api_secret,omitempty"`
 }
 
 // DefaultConfig returns a secure default configuration.
@@ -47,9 +51,11 @@ func DefaultConfig() *Config {
 		CoreConfig:    "/etc/sing-box/config.json",
 		ConfDir:       "/etc/sing-box/conf",
 		LogFile:       "/var/log/sing-box/access.log",
-		TLSCert:       "/etc/sing-box/tls/self.crt",
-		TLSKey:        "/etc/sing-box/tls/self.key",
-		SessionTTLSec: 86400 * 7,
+		TLSCert:            "/etc/sing-box/tls/self.crt",
+		TLSKey:             "/etc/sing-box/tls/self.key",
+		SessionTTLSec:      86400 * 7,
+		TrafficFile:        "/etc/sing-box/panel/traffic.json",
+		TrafficIntervalSec: 30,
 	}
 }
 
@@ -96,6 +102,9 @@ func Load(path string) (*Config, error) {
 	}
 	if cfg.SessionSecret == "" {
 		cfg.SessionSecret = randomHex(32)
+	}
+	if cfg.TrafficIntervalSec <= 0 {
+		cfg.TrafficIntervalSec = 30
 	}
 	return &cfg, nil
 }

@@ -42,6 +42,7 @@ show_help() {
             "   start|stop|restart [caddy|panel]           启停/重启服务"
             "   t, test                                    校验 ${is_core_name} 配置"
             "   dns [11|88|gg|cf|family|set|none]          配置 DNS (支持 1.12+ 格式)"
+            "   clash-api [enable|disable] [port]          可选开启本地 Clash API (127.0.0.1+随机secret)"
             "   log [level|del|none]                       查看或设置日志级别"
             "   bbr                                        启用 BBR 拥塞控制"
             "   u, update [core|sh|caddy|panel] [ver]      更新组件"
