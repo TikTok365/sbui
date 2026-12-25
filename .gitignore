@@ -1,0 +1,4 @@
+dist/
+*.exe
+*.tmp
+panel/sb-panel

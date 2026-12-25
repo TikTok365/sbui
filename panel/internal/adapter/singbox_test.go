@@ -1,0 +1,66 @@
+package adapter
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"sbui/panel/internal/config"
+	"sbui/panel/internal/protocol"
+)
+
+func TestSingBoxAdapterAtomicRollback(t *testing.T) {
+	dir := t.TempDir()
+	logFile := filepath.Join(dir, "access.log")
+	cfg := &config.Config{
+		ConfDir:  dir,
+		LogFile:  logFile,
+		TLSCert:  "/tmp/self.crt",
+		TLSKey:   "/tmp/self.key",
+		MockMode: true,
+	}
+	a := NewSingBoxAdapter(cfg)
+
+	// Save valid node
+	spec, err := a.SaveNode(&protocol.Spec{Protocol: protocol.ProtoHysteria2, Port: 8443})
+	if err != nil {
+		t.Fatalf("SaveNode: %v", err)
+	}
+	origBytes, err := os.ReadFile(filepath.Join(dir, spec.ID))
+	if err != nil {
+		t.Fatalf("node file missing: %v", err)
+	}
+
+	// Simulate check failure on update; existing file must stay untouched.
+	a.checkFn = func(confDir string) error {
+		return errors.New("simulated sing-box check failure")
+	}
+	_, err = a.SaveNode(&protocol.Spec{ID: spec.ID, Protocol: protocol.ProtoHysteria2, Port: 9999})
+	if err == nil {
+		t.Fatalf("expected error on failed validation")
+	}
+	afterBytes, _ := os.ReadFile(filepath.Join(dir, spec.ID))
+	if string(afterBytes) != string(origBytes) {
+		t.Fatalf("existing config was modified despite failed check")
+	}
+
+	// Clear failing check and verify ListNodes & DeleteNode.
+	a.checkFn = nil
+	nodes, err := a.ListNodes()
+	if err != nil || len(nodes) != 1 {
+		t.Fatalf("expected 1 node, got %d (err=%v)", len(nodes), err)
+	}
+	if err := a.DeleteNode(spec.ID); err != nil {
+		t.Fatalf("DeleteNode: %v", err)
+	}
+	nodes, _ = a.ListNodes()
+	if len(nodes) != 0 {
+		t.Fatalf("expected 0 nodes after delete, got %d", len(nodes))
+	}
+
+	// Reject path traversal
+	if err := a.DeleteNode("../evil.json"); err == nil {
+		t.Fatalf("expected error on path traversal id")
+	}
+}

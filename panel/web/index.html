@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SBUI — sing-box 管理面板</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Login Screen -->
+  <div id="login-view" class="login-wrapper hidden">
+    <div class="login-card">
+      <div class="brand">
+        <span class="brand-mark">SB</span>
+        <div>
+          <h1>SBUI</h1>
+          <p class="muted">sing-box 轻量管理面板</p>
+        </div>
+      </div>
+      <form id="login-form">
+        <label>用户名
+          <input type="text" id="login-user" autocomplete="username" value="admin" required>
+        </label>
+        <label>密码
+          <input type="password" id="login-pass" autocomplete="current-password" required>
+        </label>
+        <div id="login-error" class="error-box hidden"></div>
+        <button type="submit" class="btn btn-primary btn-block">登录</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Main App Shell -->
+  <div id="app-view" class="app-shell hidden">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark">SB</span>
+        <div>
+          <div class="brand-title">SBUI</div>
+          <div class="brand-sub" id="app-version">v1.0.0</div>
+        </div>
+      </div>
+      <nav class="nav">
+        <button class="nav-btn active" data-tab="overview">概览</button>
+        <button class="nav-btn" data-tab="nodes">节点管理</button>
+        <button class="nav-btn" data-tab="subs">订阅中心</button>
+        <button class="nav-btn" data-tab="logs">实时日志</button>
+        <button class="nav-btn" data-tab="settings">系统设置</button>
+      </nav>
+      <div class="sidebar-footer">
+        <button id="theme-toggle" class="btn btn-ghost btn-sm">切换主题</button>
+        <button id="logout-btn" class="btn btn-ghost btn-sm">退出</button>
+      </div>
+    </aside>
+
+    <main class="content">
+      <!-- Overview Tab -->
+      <section id="tab-overview" class="tab-panel active">
+        <div class="page-head">
+          <h2>系统概览</h2>
+          <div class="actions">
+            <button id="btn-validate" class="btn btn-ghost">校验配置</button>
+            <button id="btn-restart" class="btn btn-primary">重启 sing-box</button>
+          </div>
+        </div>
+        <div class="stats-grid" id="stats-grid"></div>
+        <div class="card">
+          <h3>核心与路径信息</h3>
+          <div class="kv-grid" id="core-info"></div>
+        </div>
+      </section>
+
+      <!-- Nodes Tab -->
+      <section id="tab-nodes" class="tab-panel">
+        <div class="page-head">
+          <h2>节点管理</h2>
+          <div class="actions">
+            <button id="btn-refresh-nodes" class="btn btn-ghost">刷新</button>
+            <button id="btn-add-node" class="btn btn-primary">+ 添加节点</button>
+          </div>
+        </div>
+        <div class="card table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>标签 / 文件</th>
+                <th>协议</th>
+                <th>监听</th>
+                <th>端口</th>
+                <th>SNI / 域名</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="nodes-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Subscriptions Tab -->
+      <section id="tab-subs" class="tab-panel">
+        <div class="page-head">
+          <h2>订阅中心</h2>
+          <div class="actions">
+            <input type="text" id="sub-host" class="input-inline" placeholder="覆盖服务器地址 (可选)">
+            <button id="btn-copy-sub" class="btn btn-primary">复制当前内容</button>
+            <button id="btn-dl-sub" class="btn btn-ghost">下载文件</button>
+          </div>
+        </div>
+        <div class="sub-tabs">
+          <button class="chip active" data-sub="uri">Base64 URI</button>
+          <button class="chip" data-sub="singbox">sing-box JSON</button>
+          <button class="chip" data-sub="clash">Clash / mihomo YAML</button>
+        </div>
+        <div class="card">
+          <pre id="sub-preview" class="code-box"></pre>
+        </div>
+      </section>
+
+      <!-- Logs Tab -->
+      <section id="tab-logs" class="tab-panel">
+        <div class="page-head">
+          <h2>实时日志</h2>
+          <div class="actions">
+            <button id="btn-log-toggle" class="btn btn-ghost">暂停流</button>
+            <button id="btn-log-clear" class="btn btn-ghost">清屏</button>
+          </div>
+        </div>
+        <div class="card">
+          <pre id="log-box" class="log-box">正在连接日志流...</pre>
+        </div>
+      </section>
+
+      <!-- Settings Tab -->
+      <section id="tab-settings" class="tab-panel">
+        <div class="page-head">
+          <h2>系统设置</h2>
+        </div>
+        <div class="card form-card">
+          <h3>修改管理员密码</h3>
+          <form id="pass-form">
+            <label>当前密码
+              <input type="password" id="old-pass" required>
+            </label>
+            <label>新密码 (至少 6 位)
+              <input type="password" id="new-pass" minlength="6" required>
+            </label>
+            <button type="submit" class="btn btn-primary">保存新密码</button>
+          </form>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Node Modal -->
+  <div id="node-modal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="modal-title">添加节点</h3>
+        <button id="modal-close" class="btn btn-ghost btn-sm">✕</button>
+      </div>
+      <form id="node-form">
+        <input type="hidden" id="node-id">
+        <div class="form-grid">
+          <label>协议
+            <select id="node-protocol" required></select>
+          </label>
+          <label>端口
+            <input type="number" id="node-port" min="1" max="65535" required>
+          </label>
+          <label>节点标签 (可选)
+            <input type="text" id="node-tag" placeholder="留空自动生成">
+          </label>
+          <label>SNI / 域名
+            <input type="text" id="node-sni" placeholder="www.cloudflare.com">
+          </label>
+          <label>Host (WS/H2/HU 可选)
+            <input type="text" id="node-host" placeholder="example.com">
+          </label>
+          <label>Path (WS/H2/HU 可选)
+            <input type="text" id="node-path" placeholder="/ws">
+          </label>
+          <label>UUID (留空自动生成)
+            <input type="text" id="node-uuid">
+          </label>
+          <label>密码 (留空自动生成)
+            <input type="text" id="node-password">
+          </label>
+          <label>加密方式 (SS)
+            <select id="node-method">
+              <option value="">默认 (2022-blake3-aes-256-gcm)</option>
+              <option value="2022-blake3-aes-256-gcm">2022-blake3-aes-256-gcm</option>
+              <option value="2022-blake3-aes-128-gcm">2022-blake3-aes-128-gcm</option>
+              <option value="2022-blake3-chacha20-poly1305">2022-blake3-chacha20-poly1305</option>
+              <option value="aes-256-gcm">aes-256-gcm</option>
+              <option value="aes-128-gcm">aes-128-gcm</option>
+              <option value="chacha20-ietf-poly1305">chacha20-ietf-poly1305</option>
+            </select>
+          </label>
+        </div>
+        <div class="modal-actions">
+          <button type="button" id="modal-cancel" class="btn btn-ghost">取消</button>
+          <button type="submit" class="btn btn-primary">保存并校验</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Share URL Modal -->
+  <div id="share-modal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>节点分享链接</h3>
+        <button id="share-close" class="btn btn-ghost btn-sm">✕</button>
+      </div>
+      <textarea id="share-text" class="share-text" readonly></textarea>
+      <div class="modal-actions">
+        <button id="share-copy" class="btn btn-primary">复制链接</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="app.js"></script>
+</body>
+</html>
